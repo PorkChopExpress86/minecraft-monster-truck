@@ -1,9 +1,10 @@
 import { Difficulty, Direction, EnchantmentType, GameMode, ItemStack, system, world, EntityDamageCause } from "@minecraft/server";
-import { driverInput } from "../main.js";
 import { DRIVING, headingVector } from "../driving.js";
 import { HIT_COOLDOWN_TICKS } from "../contact.js";
+import { PITCH_AXLE_SPAN } from "../geometry.js";
+import { CRUSH_STOMP_RADIUS } from "../landing.js";
 import {
-  board, drive, fill, health, horizontal, park, resetArena, riders, spawnTruck, wait,
+  board, drive, fill, health, holdMovement, horizontal, park, resetArena, riders, spawnTruck, wait,
 } from "./arena.js";
 
 // Mechanic scenarios for Scenario Runs. Each takes { dimension, origin, driver, run, spawnPlayer }
@@ -16,7 +17,6 @@ const TRUCK_MAX_HEALTH = 1000;
 const PITCH_TOLERANCE = 5;       // degrees, agreed in #33
 const PITCH_CLAMP = 35;          // degrees, ADR-0014
 const PITCH_MAX_STEP = 15;       // degrees per tick: 0.2 smoothing of a full 70 degree swing, rounded up
-const PITCH_SAMPLE_SPAN = 2.25;  // blocks between the front and rear ground samples (truck_tick.js, 1.125 each way)
 const degrees = radians => radians * 180 / Math.PI;
 // The Sixteen-Color Palette (CONTEXT.md); a color's position is its blake:color value.
 const PALETTE = [
@@ -29,13 +29,20 @@ const PALETTE = [
 // read atan(rise / span) rather than the nominal angle. Both readings are correct (user, #38).
 function pitchBand(rise, run_) {
   const readings = [degrees(Math.atan2(rise, run_))];
-  if (run_ >= PITCH_SAMPLE_SPAN) readings.push(degrees(Math.atan2(rise, PITCH_SAMPLE_SPAN)));
+  if (run_ >= PITCH_AXLE_SPAN) readings.push(degrees(Math.atan2(rise, PITCH_AXLE_SPAN)));
   const low = Math.min(PITCH_CLAMP, Math.min(...readings)) - PITCH_TOLERANCE;
   const high = Math.min(PITCH_CLAMP, Math.max(...readings)) + PITCH_TOLERANCE;
   return { low, high };
 }
 
 const at = (origin, dx, dz, y = GROUND_Y) => ({ x: origin.x + dx, y, z: origin.z + dz });
+
+// A 3-deep liquid pool flush with the ground (z 6..40), then a stone bank bankHeight blocks
+// above the surface (z 41..79; none at 0).
+function buildShore(dimension, origin, liquid, bankHeight) {
+  fill(dimension, at(origin, -5, 6, GROUND_Y - 3), at(origin, 5, 40, GROUND_Y - 1), liquid);
+  if (bankHeight > 0) fill(dimension, at(origin, -5, 41, GROUND_Y), at(origin, 5, 79, GROUND_Y + bankHeight - 1), "stone");
+}
 
 // Record every hurt event caused by a truck while fn runs, with where the target and the truck
 // were when it was hit.
@@ -124,13 +131,7 @@ async function seats({ dimension, origin, driver, run, spawnPlayer }) {
   await board(passenger, truck, 1);
   const parked = truck.location;
   // Full forward input from the Passenger Seat must not drive the truck.
-  const { movement } = driverInput;
-  driverInput.movement = player => (player.id === passenger.id ? { x: 0, y: 1 } : movement(player));
-  try {
-    await wait(30);
-  } finally {
-    driverInput.movement = movement;
-  }
+  await holdMovement(passenger, { x: 0, y: 1 }, 30);
   const passengerMoved = horizontal(truck.location, parked);
   if (passengerMoved > 0.5) throw new Error(`Passenger Seat steered the truck ${passengerMoved.toFixed(2)} blocks`);
   const before = truck.location;
@@ -327,9 +328,6 @@ async function handbrake({ dimension, origin, driver, run }) {
   return checks;
 }
 
-// Crush Stomp reaches every entity within this distance of the landing (landing.js).
-const CRUSH_STOMP_RADIUS = 3.5;
-
 async function crush_stomp({ dimension, origin, driver, run, spawnPlayer }) {
   const checks = [];
   const bystander = spawnPlayer("SimulatedBystander");
@@ -492,8 +490,7 @@ async function two_seat_drop({ dimension, origin, driver, run, spawnPlayer }) {
 async function liquid_crossing({ dimension, origin, driver, run }, liquid) {
   // Liquid pool flush with the ground, then a long 1-block-high bank that doubles as the
   // overland reference lane: the truck must cross liquid at full overland cruising speed.
-  fill(dimension, at(origin, -5, 6, GROUND_Y - 3), at(origin, 5, 40, GROUND_Y - 1), liquid);
-  fill(dimension, at(origin, -5, 41, GROUND_Y), at(origin, 5, 79, GROUND_Y), "stone");
+  buildShore(dimension, origin, liquid, 1);
   const truck = spawnTruck(dimension, run, at(origin, 0, 2));
   await wait(10);
   await board(driver, truck, 0);
@@ -645,8 +642,7 @@ async function shoreline_step({ dimension, origin, driver, run }) {
       park(driver, origin);
       resetArena(dimension, origin);
       await wait(5);
-      fill(dimension, at(origin, -5, 6, GROUND_Y - 3), at(origin, 5, 40, GROUND_Y - 1), liquid);
-      if (height > 0) fill(dimension, at(origin, -5, 41, GROUND_Y), at(origin, 5, 79, GROUND_Y + height - 1), "stone");
+      buildShore(dimension, origin, liquid, height);
       const truck = spawnTruck(dimension, run, at(origin, 0, 2));
       await wait(10);
       await board(driver, truck, 0);
@@ -692,8 +688,7 @@ async function shoreline_wall({ dimension, origin, driver, run }) {
     park(driver, origin);
     resetArena(dimension, origin);
     await wait(5);
-    fill(dimension, at(origin, -5, 6, GROUND_Y - 3), at(origin, 5, 40, GROUND_Y - 1), liquid);
-    fill(dimension, at(origin, -5, 41, GROUND_Y), at(origin, 5, 79, GROUND_Y + height - 1), "stone");
+    buildShore(dimension, origin, liquid, height);
     const truck = spawnTruck(dimension, run, at(origin, 0, 2));
     await wait(10);
     await board(driver, truck, 0);
@@ -1150,13 +1145,7 @@ async function seat_swap({ dimension, origin, driver, run, spawnPlayer }) {
 
   // The new passenger's full forward input must not drive; the new driver's must.
   const parked = truck.location;
-  const { movement } = driverInput;
-  driverInput.movement = player => (player.id === driver.id ? { x: 0, y: 1 } : movement(player));
-  try {
-    await wait(30);
-  } finally {
-    driverInput.movement = movement;
-  }
+  await holdMovement(driver, { x: 0, y: 1 }, 30);
   const passengerMoved = horizontal(truck.location, parked);
   if (passengerMoved > 0.5) throw new Error(`New passenger's input moved the truck ${passengerMoved.toFixed(2)} blocks`);
   const before = truck.location;

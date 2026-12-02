@@ -12,7 +12,9 @@ export const PNEUMATIC_DUST_PARTICLE = "minecraft:campfire_smoke_particle";
 export const CRUSH_STOMP_MIN_DROP = 3;
 // Ticks after a landing or an engine detachment during which riders are reseated and protected.
 const RIDER_RETENTION_TICKS = 8;
-const CRUSH_STOMP_RADIUS = 3.5;
+export const CRUSH_STOMP_RADIUS = 3.5;
+// At least 60 crush damage (lethal to standard hostiles).
+export const CRUSH_STOMP_DAMAGE = 75;
 // EntityDamageCause value (@minecraft/server), spelled out so node can load this module.
 /** @type {import("./truck_tick.js").DamageCause} */
 const CONTACT_DAMAGE = "contact";
@@ -37,11 +39,6 @@ export function createLandingState() {
 
 export function isCrushStompLanding(dropHeight = 0) {
   return dropHeight >= CRUSH_STOMP_MIN_DROP;
-}
-
-export function calculateCrushStompDamage() {
-  // At least 60 crush damage (lethal to standard hostiles)
-  return 75;
 }
 
 export function calculateShockwaveImpulse(targetLoc, truckLoc, baseStrength = 1.5) {
@@ -97,7 +94,7 @@ function protectRidersForLifecycle(protectedRiders, landing, truckId, riderIds) 
 }
 
 function clearProtectedRiders(protectedRiders, landing) {
-  for (const riderId of landing.protectedRiderIds || []) {
+  for (const riderId of landing.protectedRiderIds) {
     protectedRiders.delete(riderId);
   }
   landing.protectedRiderIds = new Set();
@@ -117,7 +114,7 @@ export function releaseLanding(landing, truckId, protectedRiders) {
 }
 
 function restoreProtectedRiders(getEntity, landing, rideable) {
-  if (!rideable?.addRider || !landing.protectedRiderIds?.size) return;
+  if (!rideable?.addRider || !landing.protectedRiderIds.size) return;
   const seated = new Set((rideable.getRiders?.() || []).map((rider) => rider?.id));
   for (const riderId of landing.protectedRiderIds) {
     if (seated.has(riderId)) continue;
@@ -176,12 +173,16 @@ export function stepLanding(truck, dimension, landing, frame) {
   const perpX = -dirZ;
   const perpZ = dirX;
   const falling = isFalling(dy, verticalVelocity);
+  const inRetention = () => Boolean(landing.riderRetentionUntil && tickNumber <= landing.riderRetentionUntil);
+  const beginFall = () => {
+    landing.isFalling = true;
+    landing.fallStartY = loc.y - dy;
+  };
 
   // Rider dismount management. Minecraft dismounts a rider who presses Space, the add-on's handbrake, and
   // detaches riders around drops (#32): both are undone unless the rider is sneaking. Any other exit on
   // steady ground is Sneak: in the real client a Sneak exit never reads as sneaking on the riding player.
-  const inDropWindow = falling || landing.isFalling ||
-    Boolean(landing.riderRetentionUntil && tickNumber <= landing.riderRetentionUntil);
+  const inDropWindow = falling || landing.isFalling || inRetention();
   if (prevRiderIds.length > riderIds.length) {
     const currentRiderIds = new Set(riderIds);
     const dismountedIds = prevRiderIds.filter((id) => !currentRiderIds.has(id));
@@ -195,38 +196,33 @@ export function stepLanding(truck, dimension, landing, frame) {
             rideable.addRider(player);
           } else if (inDropWindow && !player.isSneaking && rideable && rideable.addRider) {
             // An engine detachment around a drop: reseat, tied to a bounded vehicle lifecycle.
-            if (!landing.protectedRiderIds?.size) {
+            if (!landing.protectedRiderIds.size) {
               protectRidersForLifecycle(protectedRiders, landing, truck.id, prevRiderIds);
             }
             landing.riderRetentionUntil = tickNumber + RIDER_RETENTION_TICKS;
-            if (falling && !landing.isFalling) {
-              landing.isFalling = true;
-              landing.fallStartY = loc.y - dy;
-            }
+            if (falling && !landing.isFalling) beginFall();
             rideable.addRider(player);
-          } else if (inLiquid) {
-            // Sneak over liquid: set down on the nearest dry land. With none in reach, lava keeps the rider
-            // seated and water lets them swim.
-            const dryLand = findDryLanding(dimension, loc);
-            if (dryLand) {
-              player.teleport(dryLand, { dimension });
-            } else if (inLava && rideable && rideable.addRider) {
-              rideable.addRider(player);
-              continue;
+          } else {
+            if (inLiquid) {
+              // Sneak over liquid: set down on the nearest dry land. With none in reach, lava keeps the rider
+              // seated and water lets them swim.
+              const dryLand = findDryLanding(dimension, loc);
+              if (dryLand) {
+                player.teleport(dryLand, { dimension });
+              } else if (inLava && rideable && rideable.addRider) {
+                rideable.addRider(player);
+                continue;
+              }
             }
             protectedRiders.delete(playerId);
-            landing.protectedRiderIds?.delete(playerId);
-          } else {
-            protectedRiders.delete(playerId);
-            landing.protectedRiderIds?.delete(playerId);
+            landing.protectedRiderIds.delete(playerId);
           }
         }
       } catch {}
     }
   }
 
-  if (landing.isFalling ||
-      (landing.riderRetentionUntil && tickNumber <= landing.riderRetentionUntil)) {
+  if (landing.isFalling || inRetention()) {
     restoreProtectedRiders(getEntity, landing, rideable);
   } else if (landing.riderRetentionUntil && tickNumber > landing.riderRetentionUntil) {
     clearProtectedRiders(protectedRiders, landing);
@@ -235,9 +231,8 @@ export function stepLanding(truck, dimension, landing, frame) {
 
   // Free-fall tracking: remember where the drop began for Crush Stomp
   if (falling && !landing.isFalling) {
-    landing.isFalling = true;
-    landing.fallStartY = loc.y - dy;
-    if (!landing.protectedRiderIds?.size) {
+    beginFall();
+    if (!landing.protectedRiderIds.size) {
       protectRidersForLifecycle(protectedRiders, landing, truck.id, riderIds);
     }
   }
@@ -264,7 +259,6 @@ export function stepLanding(truck, dimension, landing, frame) {
       } catch {}
 
       if (crushes) {
-        const crushDamage = calculateCrushStompDamage();
         let nearby = [];
         try {
           nearby = dimension.getEntities({ location: loc, maxDistance: CRUSH_STOMP_RADIUS });
@@ -274,10 +268,10 @@ export function stepLanding(truck, dimension, landing, frame) {
           try {
             if (isProtectedTarget(target, truck)) continue;
 
-            const shockImpulse = calculateShockwaveImpulse(target.location, loc, 1.5);
+            const shockImpulse = calculateShockwaveImpulse(target.location, loc);
             try { target.applyImpulse(shockImpulse); } catch {}
 
-            damageEntity(target, crushDamage, CONTACT_DAMAGE, truck);
+            damageEntity(target, CRUSH_STOMP_DAMAGE, CONTACT_DAMAGE, truck);
           } catch {}
         }
 

@@ -84,9 +84,8 @@ assert.ok(!isDestructibleWoodOrGlass("minecraft:dirt"));
 // Threshold & Foliage Shearing contracts
 import { canDemolishWood, WOOD_MOMENTUM_THRESHOLD } from './behavior_packs/MonsterTruck_BP/scripts/demolition.js';
 assert.equal(WOOD_MOMENTUM_THRESHOLD, 0.25);
-assert.equal(canDemolishWood(0.10, false), false, "Wood must not demolish below 0.25 speed when grounded");
-assert.equal(canDemolishWood(0.30, false), true, "Wood must demolish above 0.25 speed");
-assert.equal(canDemolishWood(0.05, true), true, "Airborne canopy demolition active during jump");
+assert.equal(canDemolishWood(0.10), false, "Wood must not demolish below 0.25 speed when grounded");
+assert.equal(canDemolishWood(0.30), true, "Wood must demolish above 0.25 speed");
 // Foliage Shearing needs a seated driver: tests/js/truck_tick.test.mjs (wood demolition / foliage).
 '''
     res = subprocess.run([node_exe, "--input-type=module", "-e", script],

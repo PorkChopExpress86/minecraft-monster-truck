@@ -1,5 +1,5 @@
 // Hard material exclusions: demolition must never destroy these materials
-export const HARD_EXCLUSIONS = [
+const HARD_EXCLUSIONS = [
   "iron", "stone", "cobblestone", "brick", "granite", "diorite", "andesite",
   "deepslate", "blackstone", "obsidian", "metal", "copper", "gold", "diamond",
   "netherite", "prismarine", "sandstone", "quartz", "purpur", "end_stone",
@@ -7,7 +7,7 @@ export const HARD_EXCLUSIONS = [
 ];
 
 // Structural wood keywords
-export const WOOD_KEYWORDS = [
+const WOOD_KEYWORDS = [
   "log", "wood", "stem", "hyphae", "planks", "fence", "gate",
   "door", "trapdoor", "stairs", "slab"
 ];
@@ -44,9 +44,11 @@ export function isDestructibleWoodOrGlass(typeId) {
 }
 
 export const WOOD_MOMENTUM_THRESHOLD = 0.25;
+// Foliage is cleared up to 5 blocks high (0..4), wood and glass up to 3.
+const MAX_WOOD_HEIGHT = 3;
 
-export function canDemolishWood(effectiveSpeed, isAirborne = false) {
-  return isAirborne || effectiveSpeed > WOOD_MOMENTUM_THRESHOLD;
+export function canDemolishWood(effectiveSpeed) {
+  return effectiveSpeed > WOOD_MOMENTUM_THRESHOLD;
 }
 
 /**
@@ -62,7 +64,7 @@ export function canDemolishWood(effectiveSpeed, isAirborne = false) {
  */
 export function demolishAhead(dimension, { location: loc, heading, speed, hasDriver }) {
   const canWood = canDemolishWood(speed);
-  const canFoliage = Boolean(hasDriver);
+  const canFoliage = hasDriver;
 
   if (!canWood && !canFoliage) {
     return;
@@ -82,8 +84,6 @@ export function demolishAhead(dimension, { location: loc, heading, speed, hasDri
       const px = Math.floor(loc.x + dirX * fwd + perpX * lat);
       const pz = Math.floor(loc.z + dirZ * fwd + perpZ * lat);
 
-      // Foliage cleared up to 5 blocks high (0..4), wood/glass up to 3 blocks high
-      const maxWoodHeight = 3;
       for (let h = 0; h < 5; h++) {
         const py = baseY + h;
         const key = `${px},${py},${pz}`;
@@ -92,7 +92,7 @@ export function demolishAhead(dimension, { location: loc, heading, speed, hasDri
 
         try {
           const block = dimension.getBlock({ x: px, y: py, z: pz });
-          if (!block || block.isAir || block.typeId === "minecraft:air") continue;
+          if (!block || block.isAir) continue;
 
           const typeId = block.typeId;
 
@@ -101,15 +101,11 @@ export function demolishAhead(dimension, { location: loc, heading, speed, hasDri
             block.setType("minecraft:air");
           }
           // Structural wood & glass demolition (drops survival items, plays break sound/particles)
-          else if (canWood && h < maxWoodHeight && isDestructibleWoodOrGlass(typeId)) {
+          else if (canWood && h < MAX_WOOD_HEIGHT && isDestructibleWoodOrGlass(typeId)) {
             dimension.runCommand(`setblock ${px} ${py} ${pz} air destroy`);
           }
-        } catch {
-          // Ignore blocks outside active simulation
-        }
+        } catch {}
       }
     }
   }
 }
-
-

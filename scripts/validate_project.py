@@ -1,4 +1,4 @@
-import os
+from functools import cached_property
 import sys
 from pathlib import Path
 
@@ -13,7 +13,7 @@ class ProjectValidator:
         self.errors = []
         self.warnings = []
 
-    @property
+    @cached_property
     def packs(self):
         return AddonPacks.load(self.repo_root)
         
@@ -65,12 +65,7 @@ class ProjectValidator:
             
         # Check BP dependencies point to RP header UUID
         bp_deps = bp_manifest.get("dependencies", [])
-        found_rp_dep = False
-        for dep in bp_deps:
-            if dep.get("uuid") == rp_header_uuid:
-                found_rp_dep = True
-                break
-        if not found_rp_dep:
+        if not any(dep.get("uuid") == rp_header_uuid for dep in bp_deps):
             self.log_error(f"BP manifest dependencies does not contain RP header UUID ({rp_header_uuid})")
 
         # Version consistency check
@@ -95,7 +90,6 @@ class ProjectValidator:
             desc = bp_entity.get("minecraft:entity", {}).get("description", {})
             if desc.get("identifier") != identifier:
                 self.log_error(f"BP entity identifier mismatch: expected {identifier}, got {desc.get('identifier')}")
-            # Validate seats format
             comps = bp_entity.get("minecraft:entity", {}).get("components", {})
             if "minecraft:buoyancy" in comps:
                 self.log_error("Invalid component 'minecraft:buoyancy' found; Bedrock 1.26 schema requires 'minecraft:buoyant'")
@@ -110,6 +104,7 @@ class ProjectValidator:
                         self.log_error("minecraft:buoyant contains deprecated 'simulate_waves'; use 'movement_type'")
                     if "water_movement_factor" in buoyant:
                         self.log_error("minecraft:buoyant contains unsupported property 'water_movement_factor'")
+            # Validate seats format
             if "minecraft:rideable" in comps:
                 seats = comps["minecraft:rideable"].get("seats")
                 if not isinstance(seats, list):
@@ -142,12 +137,13 @@ class ProjectValidator:
             self.log_warning("Pillow not installed; skipping image dimension verification")
             return
             
-        tex_w = config.get("art", {}).get("texture_width", 256) if config else 256
-        tex_h = config.get("art", {}).get("texture_height", 256) if config else 256
-        egg_w = config.get("art", {}).get("spawn_egg_width", 16) if config else 16
-        egg_h = config.get("art", {}).get("spawn_egg_height", 16) if config else 16
-        icon_w = config.get("art", {}).get("pack_icon_width", 64) if config else 64
-        icon_h = config.get("art", {}).get("pack_icon_height", 64) if config else 64
+        art = config.get("art", {}) if config else {}
+        tex_w = art.get("texture_width", 256)
+        tex_h = art.get("texture_height", 256)
+        egg_w = art.get("spawn_egg_width", 16)
+        egg_h = art.get("spawn_egg_height", 16)
+        icon_w = art.get("pack_icon_width", 64)
+        icon_h = art.get("pack_icon_height", 64)
         
         packs = self.packs
         image_expectations = [

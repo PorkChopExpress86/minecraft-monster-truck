@@ -73,6 +73,18 @@ export async function drive(driver, ticks, { forward = 1, strafe = 0, handbrake 
   }
 }
 
+// Hold one player's movement vector ({ x: strafe, y: forward }) for the given ticks, through the
+// driverInput seam, whatever seat that player is in.
+export async function holdMovement(player, vector, ticks) {
+  const { movement } = driverInput;
+  driverInput.movement = rider => (rider.id === player.id ? vector : movement(rider));
+  try {
+    await wait(ticks);
+  } finally {
+    driverInput.movement = movement;
+  }
+}
+
 export function health(entity) {
   return entity.getComponent("minecraft:health").currentValue;
 }

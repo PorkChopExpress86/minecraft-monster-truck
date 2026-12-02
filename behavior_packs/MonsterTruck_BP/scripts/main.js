@@ -13,7 +13,6 @@ import { createTruckState, releaseTruck, tickTruck } from "./truck_tick.js";
 // Track state of each truck across ticks; a truck's state is dropped once it is gone.
 const truckStates = new Map();
 const protectedRiders = new Map();
-let currentTick = 0;
 const DIMENSIONS = ["overworld", "nether", "the_end"];
 
 // Driver input: movement ({ x: strafe, y: forward }) and the held Jump button, which is the
@@ -58,16 +57,13 @@ function onTick() {
   // A failed dimension lookup or truck query hides that dimension's trucks, so nothing is
   // known to be gone.
   let sawEveryTruck = true;
+  const tickNumber = system.currentTick;
   for (const dimName of DIMENSIONS) {
     /** @type {import("@minecraft/server").Dimension} */
     let dimension;
     try {
       dimension = world.getDimension(dimName);
     } catch {
-      sawEveryTruck = false;
-      continue;
-    }
-    if (!dimension) {
       sawEveryTruck = false;
       continue;
     }
@@ -82,12 +78,11 @@ function onTick() {
     }
 
     for (const truck of trucks) {
-      if (!truck || !truck.isValid) continue;
+      if (!truck.isValid) continue;
       presentTrucks.add(truck.id);
 
       const state = truckStates.get(truck.id) || createTruckState();
       truckStates.set(truck.id, state);
-      const tickNumber = typeof system.currentTick === "number" ? system.currentTick : currentTick++;
       tickTruck(truck, dimension, state, tickInput, tickNumber);
       try {
         for (const rider of truck.getComponent("minecraft:rideable")?.getRiders() ?? []) {
@@ -113,13 +108,11 @@ function onTick() {
   }
 }
 
-// Subscribe tick loop
 system.runInterval(onTick, 1);
 
 // Pneumatic Shock Absorption event handling for vehicle and riders
 function isPneumaticallyProtectedFall(event) {
-  const cause = event.damageSource ? event.damageSource.cause : undefined;
-  return absorbsFallDamage(cause, event.hurtEntity, protectedRiders);
+  return absorbsFallDamage(event.damageSource?.cause, event.hurtEntity, protectedRiders);
 }
 
 function isThermallyShieldedRider(event) {
@@ -146,22 +139,18 @@ function isDeliberateRetrieval(event) {
   }
 }
 
-if (world.beforeEvents && world.beforeEvents.entityHurt) {
-  try {
-    world.beforeEvents.entityHurt.subscribe((event) => {
-      if (isPneumaticallyProtectedFall(event) || isThermallyShieldedRider(event)) {
-        event.cancel = true;
-      } else if (isDeliberateRetrieval(event)) {
-        event.cancel = true;
-        const truck = event.hurtEntity;
-        const location = { ...truck.location };
-        const dimension = truck.dimension;
-        system.run(() => {
-          if (!truck.isValid) return;
-          dimension.spawnItem(new ItemStack("blake:monster_truck_vehicle", 1), location);
-          truck.remove();
-        });
-      }
+world.beforeEvents.entityHurt.subscribe((event) => {
+  if (isPneumaticallyProtectedFall(event) || isThermallyShieldedRider(event)) {
+    event.cancel = true;
+  } else if (isDeliberateRetrieval(event)) {
+    event.cancel = true;
+    const truck = event.hurtEntity;
+    const location = { ...truck.location };
+    const dimension = truck.dimension;
+    system.run(() => {
+      if (!truck.isValid) return;
+      dimension.spawnItem(new ItemStack("blake:monster_truck_vehicle", 1), location);
+      truck.remove();
     });
-  } catch {}
-}
+  }
+});

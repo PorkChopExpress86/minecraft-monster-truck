@@ -11,6 +11,15 @@ import { system, world } from "@minecraft/server";
 //   jump     - 1 while inputInfo reports the Jump button pressed (Space, the handbrake)
 export const OBJECTIVE = "mt_probe";
 
+// 1 while inputInfo reports the button pressed, 0 while not, -1 when inputInfo cannot be read.
+function buttonScore(player, button) {
+  try {
+    return player.inputInfo.getButtonState(button) === "Pressed" ? 1 : 0;
+  } catch {
+    return -1;
+  }
+}
+
 export function startClientProbe(run) {
   const objective = world.scoreboard.getObjective(OBJECTIVE) ?? world.scoreboard.addObjective(OBJECTIVE);
   objective.setScore("riding", 0);
@@ -24,26 +33,12 @@ export function startClientProbe(run) {
       if (vehicle?.typeId === run.entity_id) {
         seat = vehicle.getComponent("minecraft:rideable").getRiders().findIndex(rider => rider?.id === player.id) + 1;
       }
-    } catch {
-      seat = 0;
-    }
+    } catch {}
     objective.setScore("riding", seat);
     if (seat === 0) objective.addScore("lost", 1);
     objective.setScore("sneaking", player.isSneaking ? 1 : 0);
     objective.setScore("look", Math.round(player.getRotation().y));
-    let sneakButton = 0;
-    try {
-      sneakButton = player.inputInfo.getButtonState("Sneak") === "Pressed" ? 1 : 0;
-    } catch {
-      sneakButton = -1;
-    }
-    objective.setScore("sneak_button", sneakButton);
-    let jump = 0;
-    try {
-      jump = player.inputInfo.getButtonState("Jump") === "Pressed" ? 1 : 0;
-    } catch {
-      jump = -1;
-    }
-    objective.setScore("jump", jump);
+    objective.setScore("sneak_button", buttonScore(player, "Sneak"));
+    objective.setScore("jump", buttonScore(player, "Jump"));
   }, 1);
 }

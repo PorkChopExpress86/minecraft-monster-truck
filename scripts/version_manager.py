@@ -1,7 +1,6 @@
 """Version manager and sync verification for the Monster Truck Minecraft Bedrock Add-on."""
 import argparse
 from pathlib import Path
-import re
 import sys
 
 try:
@@ -45,7 +44,7 @@ def get_repo_version(repo_root=None):
             ver = data.get("version")
             if isinstance(ver, list) and len(ver) == 3:
                 return [int(x) for x in ver]
-            elif isinstance(ver, str):
+            if isinstance(ver, str):
                 return str_to_version(ver)
         except Exception:
             pass
@@ -59,10 +58,8 @@ def set_repo_version(new_version, repo_root=None):
     if len(new_ver) != 3:
         raise ValueError(f"Version must have 3 integers [major, minor, patch], got {new_version}")
 
-    # 1. Behavior and resource pack manifests
     AddonPacks.load(root).set_version(new_ver)
 
-    # 2. vehicle.config.json
     cfg_json_path = root / "vehicle.config.json"
     if cfg_json_path.is_file():
         cfg_json = read_json(cfg_json_path)
@@ -92,41 +89,23 @@ def get_installed_versions(mojang_roots=None, packs=None):
     roots = mojang_roots if mojang_roots is not None else com_mojang_roots()
     if packs is None:
         packs = AddonPacks.load()
-    bp_uuid, rp_uuid = packs.bp.uuid, packs.rp.uuid
+    kinds = (("behavior", packs.bp), ("resource", packs.rp))
     targets = []
 
     for root in roots:
-        # 1. Global Dev Behavior Pack
-        dev_bp = root / "development_behavior_packs" / packs.bp.name / "manifest.json"
-        if dev_bp.is_file():
-            try:
-                data = read_json(dev_bp)
-                ver = data.get("header", {}).get("version")
-                targets.append({
-                    "target": "development_behavior_packs",
-                    "location": str(dev_bp.parent),
-                    "version": ver,
-                    "version_str": version_to_str(ver)
-                })
-            except Exception:
-                pass
+        for kind, pack in kinds:
+            dev_manifest = root / f"development_{kind}_packs" / pack.name / "manifest.json"
+            if dev_manifest.is_file():
+                try:
+                    ver = read_json(dev_manifest).get("header", {}).get("version")
+                    targets.append({
+                        "target": f"development_{kind}_packs",
+                        "version": ver,
+                        "version_str": version_to_str(ver)
+                    })
+                except (OSError, ValueError):
+                    pass
 
-        # 2. Global Dev Resource Pack
-        dev_rp = root / "development_resource_packs" / packs.rp.name / "manifest.json"
-        if dev_rp.is_file():
-            try:
-                data = read_json(dev_rp)
-                ver = data.get("header", {}).get("version")
-                targets.append({
-                    "target": "development_resource_packs",
-                    "location": str(dev_rp.parent),
-                    "version": ver,
-                    "version_str": version_to_str(ver)
-                })
-            except Exception:
-                pass
-
-        # 3. Worlds
         worlds_dir = root / "minecraftWorlds"
         if worlds_dir.is_dir():
             for world in worlds_dir.glob("*"):
@@ -135,39 +114,19 @@ def get_installed_versions(mojang_roots=None, packs=None):
                 wname_file = world / "levelname.txt"
                 wname = wname_file.read_text(encoding="utf-8-sig").strip() if wname_file.is_file() else world.name
 
-                # Check world_behavior_packs.json
-                wbp_file = world / "world_behavior_packs.json"
-                if wbp_file.is_file():
-                    try:
-                        entries = read_json(wbp_file)
-                        for p in entries:
-                            if p.get("pack_id") == bp_uuid:
-                                targets.append({
-                                    "target": f"world_bp_entry:{wname}",
-                                    "location": str(world),
-                                    "world_name": wname,
-                                    "version": p.get("version"),
-                                    "version_str": version_to_str(p.get("version"))
-                                })
-                    except Exception:
-                        pass
-
-                # Check world_resource_packs.json
-                wrp_file = world / "world_resource_packs.json"
-                if wrp_file.is_file():
-                    try:
-                        entries = read_json(wrp_file)
-                        for p in entries:
-                            if p.get("pack_id") == rp_uuid:
-                                targets.append({
-                                    "target": f"world_rp_entry:{wname}",
-                                    "location": str(world),
-                                    "world_name": wname,
-                                    "version": p.get("version"),
-                                    "version_str": version_to_str(p.get("version"))
-                                })
-                    except Exception:
-                        pass
+                for kind, pack in kinds:
+                    world_packs_file = world / f"world_{kind}_packs.json"
+                    if world_packs_file.is_file():
+                        try:
+                            for p in read_json(world_packs_file):
+                                if p.get("pack_id") == pack.uuid:
+                                    targets.append({
+                                        "target": f"world_{kind[0]}p_entry:{wname}",
+                                        "version": p.get("version"),
+                                        "version_str": version_to_str(p.get("version"))
+                                    })
+                        except (OSError, ValueError):
+                            pass
 
     return targets
 
@@ -176,38 +135,23 @@ def sync_world_pack_versions(world_dir: Path, new_version: list, packs=None):
     new_ver = [int(x) for x in new_version]
     if packs is None:
         packs = AddonPacks.load()
-    bp_uuid, rp_uuid = packs.bp.uuid, packs.rp.uuid
     updated = False
 
-    wbp_file = world_dir / "world_behavior_packs.json"
-    if wbp_file.is_file():
-        try:
-            entries = read_json(wbp_file)
-            found = False
-            for p in entries:
-                if p.get("pack_id") == bp_uuid:
-                    p["version"] = new_ver
-                    found = True
-            if found:
-                write_json(wbp_file, entries)
-                updated = True
-        except Exception:
-            pass
-
-    wrp_file = world_dir / "world_resource_packs.json"
-    if wrp_file.is_file():
-        try:
-            entries = read_json(wrp_file)
-            found = False
-            for p in entries:
-                if p.get("pack_id") == rp_uuid:
-                    p["version"] = new_ver
-                    found = True
-            if found:
-                write_json(wrp_file, entries)
-                updated = True
-        except Exception:
-            pass
+    for kind, pack in (("behavior", packs.bp), ("resource", packs.rp)):
+        world_packs_file = world_dir / f"world_{kind}_packs.json"
+        if world_packs_file.is_file():
+            try:
+                entries = read_json(world_packs_file)
+                found = False
+                for p in entries:
+                    if p.get("pack_id") == pack.uuid:
+                        p["version"] = new_ver
+                        found = True
+                if found:
+                    write_json(world_packs_file, entries)
+                    updated = True
+            except (OSError, ValueError):
+                pass
 
     return updated
 
@@ -219,9 +163,7 @@ def check_version_sync(repo_root=None, mojang_roots=None):
 
     if not targets:
         return {
-            "repo_version": repo_ver,
             "repo_version_str": repo_str,
-            "is_installed": False,
             "in_sync": False,
             "targets": [],
             "summary": f"Add-on not currently installed in local Minecraft Bedrock (Repo finished version: v{repo_str})"
@@ -233,12 +175,7 @@ def check_version_sync(repo_root=None, mojang_roots=None):
         matches = (t.get("version") == repo_ver)
         if not matches:
             all_match = False
-        verified_targets.append({
-            **t,
-            "matches": matches,
-            "expected_version": repo_ver,
-            "expected_version_str": repo_str
-        })
+        verified_targets.append({**t, "matches": matches})
 
     # Pick representative installed version string
     installed_versions = {t["version_str"] for t in targets}
@@ -250,11 +187,8 @@ def check_version_sync(repo_root=None, mojang_roots=None):
         summary = f"OUT OF SYNC: Finished repo is v{repo_str}, but installed versions are [{installed_summary_str}]"
 
     return {
-        "repo_version": repo_ver,
         "repo_version_str": repo_str,
-        "is_installed": True,
         "in_sync": all_match,
-        "installed_versions": list(installed_versions),
         "targets": verified_targets,
         "summary": summary
     }
@@ -285,20 +219,15 @@ def main():
     parser = argparse.ArgumentParser(description="Manage and verify add-on version revving.")
     subparsers = parser.add_subparsers(dest="action", help="Action to perform")
 
-    # get
     subparsers.add_parser("get", help="Get current repository version")
 
-    # status
     subparsers.add_parser("status", help="Show full version sync status between repo and game")
 
-    # check
     subparsers.add_parser("check", help="Exit 0 if in sync, exit 1 if out of sync")
 
-    # bump
     bump_parser = subparsers.add_parser("bump", help="Bump version in repo manifests and configs")
     bump_parser.add_argument("part", choices=["patch", "minor", "major"], default="patch", nargs="?")
 
-    # set
     set_parser = subparsers.add_parser("set", help="Set explicit version [major.minor.patch]")
     set_parser.add_argument("version", help="Explicit version string e.g. 1.0.1")
 

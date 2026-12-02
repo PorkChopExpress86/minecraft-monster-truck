@@ -60,7 +60,7 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
   for (const [targetId, lastHit] of hitCooldowns) {
     if (tick - lastHit >= HIT_COOLDOWN_TICKS) hitCooldowns.delete(targetId);
   }
-  if (!canApplyTireTrample(speed, false)) return;
+  if (calculateTrampleDamage(speed) <= 0) return;
   let nearbyEntities;
   try {
     nearbyEntities = dimension.getEntities({
@@ -75,7 +75,7 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
   for (const target of nearbyEntities) {
     try {
       if (isProtectedTarget(target, truck)) continue;
-      if (!isInContactPerimeter(target.location, location, heading, TRUCK_WIDTH, TRUCK_LENGTH, CONTACT_PERIMETER)) {
+      if (!isInContactPerimeter(target.location, location, heading)) {
         continue;
       }
 
@@ -90,7 +90,7 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
             truck.clearVelocity();
             truck.applyImpulse(heavyRes.truckPenaltyImpulse);
           } catch {}
-        } else if (heavyRes.targetShoved) {
+        } else {
           try {
             target.applyImpulse(heavyRes.targetImpulse);
             truck.applyImpulse(heavyRes.truckPenaltyImpulse);
@@ -129,10 +129,6 @@ export function calculateTrampleDamage(speed) {
   return Math.round(speed * 120);
 }
 
-export function canApplyTireTrample(speed, isAirborne) {
-  return !isAirborne && calculateTrampleDamage(speed) > 0;
-}
-
 export function isInContactPerimeter(
   targetLoc,
   truckLoc,
@@ -152,14 +148,12 @@ export function isInContactPerimeter(
     return false;
   }
 
-  // Heading normalization
   const hDist = Math.hypot(heading.x, heading.z) || 1;
   const dirX = heading.x / hDist;
   const dirZ = heading.z / hDist;
   const perpX = -dirZ;
   const perpZ = dirX;
 
-  // Project onto truck-relative coordinates
   const localForward = dx * dirX + dz * dirZ;
   const localLateral = dx * perpX + dz * perpZ;
 
@@ -227,12 +221,6 @@ export function isProtectedTarget(target, truck) {
   }
 
   // Tamed companions (wolves, cats, parrots, horses, etc.)
-  if (target.isTamed === true) return true;
-  if (target.hasTag) {
-    if (target.hasTag("tamed") || target.hasTag("minecraft:is_tamed")) {
-      return true;
-    }
-  }
   if (target.getComponent) {
     try {
       const tameable = target.getComponent("minecraft:tameable");
@@ -269,8 +257,6 @@ export function resolveHeavyCollision(speed, heading = { x: 1, z: 0 }) {
   if (speed > 0.32) {
     return {
       truckHalted: false,
-      targetShoved: true,
-      truckDecelerated: true,
       damage: Math.max(50, Math.round(speed * 160)),
       targetImpulse: { x: dirX * 0.7, y: 0.2, z: dirZ * 0.7 },
       truckPenaltyImpulse: { x: -dirX * 0.18, y: 0, z: -dirZ * 0.18 },
@@ -280,8 +266,6 @@ export function resolveHeavyCollision(speed, heading = { x: 1, z: 0 }) {
   // Low-to-medium speed: truck halted dead on impact
   return {
     truckHalted: true,
-    targetShoved: false,
-    truckDecelerated: false,
     damage: calculateTrampleDamage(speed),
     targetImpulse: { x: 0, y: 0, z: 0 },
     truckPenaltyImpulse: { x: -dirX * 0.05, y: 0, z: -dirZ * 0.05 },

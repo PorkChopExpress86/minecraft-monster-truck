@@ -1,6 +1,7 @@
 import { system, world, EntityDamageCause } from "@minecraft/server";
 
-// This is the add-on-specific seam: extend assertions here as coverage grows.
+const wait = ticks => new Promise(resolve => system.runTimeout(resolve, ticks));
+
 export async function assertAddon(player, run) {
   if (run.showcase) return createShowcase(player, run);
   const location = player.location;
@@ -20,10 +21,10 @@ export async function assertAddon(player, run) {
         throw new Error("Unexpected seat count: " + rideable?.seatCount);
       }
       checks.push("seat count " + rideable.seatCount);
-      if (rideable?.controllingSeat !== undefined && rideable.controllingSeat !== 0) {
+      if (rideable.controllingSeat !== undefined && rideable.controllingSeat !== 0) {
         throw new Error("Controlling seat must be 0 (Driver Seat)");
       }
-      if (rideable?.controllingSeat === 0) {
+      if (rideable.controllingSeat === 0) {
         checks.push("controlling seat 0 verified");
       }
     }
@@ -63,7 +64,7 @@ async function createShowcase(player, run) {
       entity.setRotation({ x: 0, y: 180 });
       entity.triggerEvent("blake:spawn_" + colors[index]);
     }
-    await new Promise(resolve => system.runTimeout(resolve, 2));
+    await wait(2);
     for (let index = 0; index < entities.length; index++) {
       const entity = entities[index];
       if (entity.typeId !== run.entity_id || entity.getProperty("blake:color") !== index) {
@@ -124,14 +125,13 @@ async function parkOnHill(player, run, origin, tag) {
   truck.addTag(tag);
   truck.setRotation({ x: 0, y: 0 });
   truck.triggerEvent("blake:spawn_red");
-  await new Promise(resolve => system.runTimeout(resolve, 60));
+  await wait(60);
   const pitch = truck.getProperty("blake:pitch_angle");
   if (!(pitch > 0)) throw new Error("Truck parked uphill is not pitched up: " + pitch);
   return { truck, check: "hill: parked uphill truck pitched " + pitch + " degrees" };
 }
 
 async function checkSpawnSources(player, run, origin, entities) {
-  const wait = ticks => new Promise(resolve => system.runTimeout(resolve, ticks));
   const dimension = player.dimension;
   const checks = [];
   const bare = dimension.spawnEntity(run.entity_id, { x: origin.x - 6, y: origin.y + 0.1, z: origin.z });
@@ -170,7 +170,6 @@ async function checkSpawnSources(player, run, origin, entities) {
 async function checkDestructionOutcomes(player, run, origin) {
   const dimension = player.dimension;
   const location = { x: origin.x - 24, y: origin.y + 0.1, z: origin.z + 20 };
-  const wait = ticks => new Promise(resolve => system.runTimeout(resolve, ticks));
   const itemEntities = () => dimension.getEntities({ type: "minecraft:item", location, maxDistance: 6 });
   const clearDrops = () => {
     for (const item of itemEntities()) item.remove();
@@ -241,15 +240,11 @@ async function checkHeavyDuty(player, run, origin) {
   const location = { x: origin.x - 10, y: origin.y, z: origin.z + 20 };
   const truck = dimension.spawnEntity(run.entity_id, location);
   const pig = dimension.spawnEntity("minecraft:pig", { ...location, x: location.x + 1.5 });
-  const wait = ticks => new Promise(resolve => system.runTimeout(resolve, ticks));
   const blocks = [];
   try {
     await wait(10);
     const health = truck.getComponent("minecraft:health");
     if (health.effectiveMax !== 1000) throw new Error("Truck must have 1000 health");
-    if (truck.getComponent("minecraft:buoyant")) {
-      // Buoyant component registered and exposed in Script API
-    }
     truck.applyDamage(40, { cause: EntityDamageCause.entityAttack });
     await wait(2);
     if (health.currentValue !== 990) throw new Error("Combat armor failed: " + health.currentValue);
@@ -358,8 +353,7 @@ async function checkHeavyDuty(player, run, origin) {
       "parked truck leaves mob unharmed",
       "moving truck kills mob",
       "momentum-gated wood demolition clears path and preserves stationary wood",
-      "heavy entity collision halts low-speed truck and shoves with damage at top speed",
-      "amphibious flotation buoyancy configured for water and lava"
+      "heavy entity collision halts low-speed truck and shoves with damage at top speed"
     ];
   } finally {
     for (const [block, permutation] of blocks) block.setPermutation(permutation);

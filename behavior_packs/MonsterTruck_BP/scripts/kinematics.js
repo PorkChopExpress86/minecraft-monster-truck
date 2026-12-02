@@ -17,7 +17,7 @@ export function calculateDynamicPitch({
   let targetPitch = 0.0;
 
   if (inLiquid) {
-    targetPitch = 0.0;
+    // Level on liquid: targetPitch stays 0.
   } else if (isAirborne) {
     if (horizontalSpeed > 0.1) {
       const trajAngle = Math.atan2(verticalVelocity, horizontalSpeed) * (180.0 / Math.PI);
@@ -26,8 +26,6 @@ export function calculateDynamicPitch({
       targetPitch = Math.min(MAX_PITCH_DEGREES, verticalVelocity * 25.0);
     } else if (verticalVelocity < -0.1) {
       targetPitch = Math.max(-MAX_PITCH_DEGREES, verticalVelocity * 30.0);
-    } else {
-      targetPitch = 0.0;
     }
   } else if (frontHeight === null || rearHeight === null) {
     // An axle found no ground within reach: hold the current pitch rather than read it as level.
@@ -52,9 +50,6 @@ export function calculateDynamicPitch({
   return next || 0;
 }
 
-/**
- * Helper to sample ground elevation at a given 2D horizontal position.
- */
 export function sampleGroundHeight(dimension, x, yStart, z) {
   const startY = Math.floor(yStart);
   const blockX = Math.floor(x);
@@ -65,7 +60,7 @@ export function sampleGroundHeight(dimension, x, yStart, z) {
   for (let dy = 2; dy >= -6; dy--) {
     try {
       const block = dimension.getBlock({ x: blockX, y: startY + dy, z: blockZ });
-      if (block && !block.isAir && block.typeId !== "minecraft:air") {
+      if (block && !block.isAir) {
         return startY + dy + 1.0;
       }
     } catch {
