@@ -6,16 +6,11 @@ import subprocess
 import sys
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-if str(REPO_ROOT) not in sys.path:
-    sys.path.insert(0, str(REPO_ROOT))
-if str(Path(__file__).resolve().parent) not in sys.path:
-    sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 try:
-    from scripts.addon_packs import AddonPacks, com_mojang_roots, read_json
+    from scripts.addon_packs import AddonPacks, com_mojang_roots
     from scripts.version_manager import (
         get_repo_version,
-        set_repo_version,
         bump_version,
         version_to_str,
         sync_world_pack_versions,
@@ -23,10 +18,9 @@ try:
         print_status_report,
     )
 except ImportError:
-    from addon_packs import AddonPacks, com_mojang_roots, read_json
+    from addon_packs import AddonPacks, com_mojang_roots
     from version_manager import (
         get_repo_version,
-        set_repo_version,
         bump_version,
         version_to_str,
         sync_world_pack_versions,
@@ -144,17 +138,6 @@ def install(rev=True, rev_part="patch", explicit_version=None, servers=(), assum
                 if not world.is_dir():
                     continue
 
-                # Check for active truck packs in world_behavior_packs.json
-                wb_json = world / "world_behavior_packs.json"
-                has_truck_pack = False
-                if wb_json.is_file():
-                    try:
-                        entries = read_json(wb_json)
-                        if any(packs.bp.uuid in p.get("pack_id", "") for p in entries):
-                            has_truck_pack = True
-                    except Exception:
-                        pass
-
                 world_name_file = world / "levelname.txt"
                 wname = world_name_file.read_text(encoding="utf-8-sig").strip() if world_name_file.exists() else world.name
 
@@ -178,7 +161,7 @@ def install(rev=True, rev_part="patch", explicit_version=None, servers=(), assum
                 # Synchronize world pack versions in world_behavior_packs.json & world_resource_packs.json
                 synced_manifests = sync_world_pack_versions(world, target_ver, packs)
 
-                if updated_world or has_truck_pack or synced_manifests:
+                if updated_world or synced_manifests:
                     print(f"  [OK] Updated active world '{wname}' ({world.name}) -> pack version v{version_to_str(target_ver)}")
                     deployed_count += 1
 

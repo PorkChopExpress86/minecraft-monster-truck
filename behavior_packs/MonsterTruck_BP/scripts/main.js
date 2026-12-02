@@ -17,7 +17,6 @@ const protectedRiders = new Map();
 // Durability left and the immunity window of each truck hit this session, so hits in one tick see each other
 // before the stored value is written (ADR-0020).
 const truckDurability = new Map();
-let currentTick = 0;
 const DIMENSIONS = ["overworld", "nether", "the_end"];
 
 // Driver input: movement ({ x: strafe, y: forward }) and the held Jump button, which is the
@@ -62,16 +61,13 @@ function onTick() {
   // A failed dimension lookup or truck query hides that dimension's trucks, so nothing is
   // known to be gone.
   let sawEveryTruck = true;
+  const tickNumber = system.currentTick;
   for (const dimName of DIMENSIONS) {
     /** @type {import("@minecraft/server").Dimension} */
     let dimension;
     try {
       dimension = world.getDimension(dimName);
     } catch {
-      sawEveryTruck = false;
-      continue;
-    }
-    if (!dimension) {
       sawEveryTruck = false;
       continue;
     }
@@ -86,12 +82,11 @@ function onTick() {
     }
 
     for (const truck of trucks) {
-      if (!truck || !truck.isValid) continue;
+      if (!truck.isValid) continue;
       presentTrucks.add(truck.id);
 
       const state = truckStates.get(truck.id) || createTruckState();
       truckStates.set(truck.id, state);
-      const tickNumber = typeof system.currentTick === "number" ? system.currentTick : currentTick++;
       tickTruck(truck, dimension, state, tickInput, tickNumber);
       try {
         for (const rider of truck.getComponent("minecraft:rideable")?.getRiders() ?? []) {
@@ -118,13 +113,11 @@ function onTick() {
   }
 }
 
-// Subscribe tick loop
 system.runInterval(onTick, 1);
 
 // Pneumatic Shock Absorption event handling for vehicle and riders
 function isPneumaticallyProtectedFall(event) {
-  const cause = event.damageSource ? event.damageSource.cause : undefined;
-  return absorbsFallDamage(cause, event.hurtEntity, protectedRiders);
+  return absorbsFallDamage(event.damageSource?.cause, event.hurtEntity, protectedRiders);
 }
 
 function isThermallyShieldedRider(event) {
@@ -183,7 +176,7 @@ function chargeTruckHit(event) {
     return;
   }
   if (state.durability > 0) {
-    const tick = typeof system.currentTick === "number" ? system.currentTick : currentTick;
+    const tick = system.currentTick;
     const cost = hitCost(state, event.damageSource?.cause, event.damage, tick);
     if (cost === 0) {
       event.cancel = true;
@@ -206,14 +199,10 @@ function chargeTruckHit(event) {
   event.damage = Math.max(event.damage, DURABILITY);
 }
 
-if (world.beforeEvents && world.beforeEvents.entityHurt) {
-  try {
-    world.beforeEvents.entityHurt.subscribe((event) => {
-      if (isPneumaticallyProtectedFall(event) || isThermallyShieldedRider(event)) {
-        event.cancel = true;
-      } else if (event.hurtEntity?.typeId === "blake:monster_truck") {
-        chargeTruckHit(event);
-      }
-    });
-  } catch {}
-}
+world.beforeEvents.entityHurt.subscribe((event) => {
+  if (isPneumaticallyProtectedFall(event) || isThermallyShieldedRider(event)) {
+    event.cancel = true;
+  } else if (event.hurtEntity?.typeId === "blake:monster_truck") {
+    chargeTruckHit(event);
+  }
+});

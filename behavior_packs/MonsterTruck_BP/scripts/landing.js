@@ -17,7 +17,9 @@ const RIDER_RETENTION_TICKS = 8;
 // Dismount placement), with one more tick at top speed to spare. A rider found farther away, or in
 // another dimension, left by /tp, an ender pearl, chorus fruit or a portal, and stays where they went.
 const SNEAK_EXIT_REACH = 3;
-const CRUSH_STOMP_RADIUS = 3.5;
+export const CRUSH_STOMP_RADIUS = 3.5;
+// At least 60 crush damage (lethal to standard hostiles).
+export const CRUSH_STOMP_DAMAGE = 75;
 // EntityDamageCause value (@minecraft/server), spelled out so node can load this module.
 /** @type {import("./truck_tick.js").DamageCause} */
 const CONTACT_DAMAGE = "contact";
@@ -44,11 +46,6 @@ export function createLandingState() {
 
 export function isCrushStompLanding(dropHeight = 0) {
   return dropHeight >= CRUSH_STOMP_MIN_DROP;
-}
-
-export function calculateCrushStompDamage() {
-  // At least 60 crush damage (lethal to standard hostiles)
-  return 75;
 }
 
 export function calculateShockwaveImpulse(targetLoc, truckLoc, baseStrength = 1.5) {
@@ -164,7 +161,7 @@ function protectRidersForLifecycle(protectedRiders, landing, truckId, riderIds) 
 }
 
 function clearProtectedRiders(protectedRiders, landing) {
-  for (const riderId of landing.protectedRiderIds || []) {
+  for (const riderId of landing.protectedRiderIds) {
     protectedRiders.delete(riderId);
   }
   landing.protectedRiderIds = new Set();
@@ -223,7 +220,7 @@ function reseatQueued(getEntity, landing, rideable) {
 }
 
 function restoreProtectedRiders(getEntity, landing, rideable) {
-  if (!rideable?.addRider || !landing.protectedRiderIds?.size) return;
+  if (!rideable?.addRider || !landing.protectedRiderIds.size) return;
   const seated = new Set((rideable.getRiders?.() || []).map((rider) => rider?.id));
   const seatOrder = [...landing.protectedRiderIds];
   for (const riderId of seatOrder) {
@@ -307,7 +304,7 @@ export function stepLanding(truck, dimension, landing, frame) {
             reseat(rideable, landing, prevRiderIds, player);
           } else if (inDropWindow && !player.isSneaking && rideable && rideable.addRider) {
             // An engine detachment around a drop: reseat, tied to a bounded vehicle lifecycle.
-            if (!landing.protectedRiderIds?.size) {
+            if (!landing.protectedRiderIds.size) {
               protectRidersForLifecycle(protectedRiders, landing, truck.id, prevRiderIds);
             }
             landing.riderRetentionUntil = tickNumber + RIDER_RETENTION_TICKS;
@@ -327,14 +324,14 @@ export function stepLanding(truck, dimension, landing, frame) {
               continue;
             }
             protectedRiders.delete(playerId);
-            landing.protectedRiderIds?.delete(playerId);
+            landing.protectedRiderIds.delete(playerId);
           } else {
             if (leftBesideTheSeat(player, dimension, loc)) {
               const isPassenger = prevRiderIds.indexOf(playerId) === 1;
               player.teleport?.(findDoorLanding(dimension, loc, facing, isPassenger), { dimension });
             }
             protectedRiders.delete(playerId);
-            landing.protectedRiderIds?.delete(playerId);
+            landing.protectedRiderIds.delete(playerId);
           }
         }
       } catch {}
@@ -353,7 +350,7 @@ export function stepLanding(truck, dimension, landing, frame) {
   if (falling && !landing.isFalling) {
     landing.isFalling = true;
     landing.fallStartY = loc.y - dy;
-    if (!landing.protectedRiderIds?.size) {
+    if (!landing.protectedRiderIds.size) {
       protectRidersForLifecycle(protectedRiders, landing, truck.id, riderIds);
     }
   }
@@ -380,7 +377,6 @@ export function stepLanding(truck, dimension, landing, frame) {
       } catch {}
 
       if (crushes) {
-        const crushDamage = calculateCrushStompDamage();
         let nearby = [];
         try {
           nearby = dimension.getEntities({ location: loc, maxDistance: CRUSH_STOMP_RADIUS });
@@ -390,10 +386,10 @@ export function stepLanding(truck, dimension, landing, frame) {
           try {
             if (isProtectedTarget(target, truck)) continue;
 
-            const shockImpulse = calculateShockwaveImpulse(target.location, loc, 1.5);
+            const shockImpulse = calculateShockwaveImpulse(target.location, loc);
             try { target.applyImpulse(shockImpulse); } catch {}
 
-            damageEntity(target, crushDamage, CONTACT_DAMAGE, truck);
+            damageEntity(target, CRUSH_STOMP_DAMAGE, CONTACT_DAMAGE, truck);
           } catch {}
         }
 

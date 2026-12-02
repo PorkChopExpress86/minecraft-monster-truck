@@ -15,7 +15,7 @@ def test_suspension_jump_and_crush_stomp_contracts():
     script = r'''
 import assert from 'node:assert/strict';
 import * as landing from './behavior_packs/MonsterTruck_BP/scripts/landing.js';
-const { calculateCrushStompDamage, calculateShockwaveImpulse, isCrushStompLanding, CRUSH_STOMP_MIN_DROP } = landing;
+const { CRUSH_STOMP_DAMAGE, calculateShockwaveImpulse, isCrushStompLanding, CRUSH_STOMP_MIN_DROP } = landing;
 
 // 1. The Suspension Jump is retired (ADR-0017): no jump helpers remain.
 for (const name of ["calculateJumpImpulse", "canTriggerJump", "advanceJumpPhase", "JUMP_COOLDOWN_TICKS"]) {
@@ -30,8 +30,7 @@ assert.equal(isCrushStompLanding(2.9), false, "auto-step and curb drops must not
 assert.equal(isCrushStompLanding(0), false);
 
 // 4. Crush Stomp landing damage
-const crushDamage = calculateCrushStompDamage();
-assert.ok(crushDamage >= 60, "Crush Stomp must inflict at least 60 damage");
+assert.ok(CRUSH_STOMP_DAMAGE >= 60, "Crush Stomp must inflict at least 60 damage");
 
 // 5. Outward radial shockwave impulse
 const truckLoc = { x: 50, y: 64, z: 50 };

@@ -19,20 +19,19 @@ def test_crush_stomp_protections_and_damage_via_node():
     script = r'''
 import assert from 'node:assert/strict';
 import {
-  calculateCrushStompDamage,
+  CRUSH_STOMP_DAMAGE,
   calculateShockwaveImpulse
 } from './behavior_packs/MonsterTruck_BP/scripts/landing.js';
 import { isProtectedTarget } from './behavior_packs/MonsterTruck_BP/scripts/contact.js';
 
 // 1. Crush Stomp damage >= 60
-const damage = calculateCrushStompDamage();
-assert.ok(damage >= 60, `Crush damage must be at least 60, got ${damage}`);
+assert.ok(CRUSH_STOMP_DAMAGE >= 60, `Crush damage must be at least 60, got ${CRUSH_STOMP_DAMAGE}`);
 
 // 2. Protections: players and tamed companions spared
 assert.ok(isProtectedTarget({ typeId: "minecraft:player" }, { id: "truck1" }));
-assert.ok(isProtectedTarget({ typeId: "minecraft:wolf", isTamed: true }, { id: "truck1" }));
-assert.ok(!isProtectedTarget({ typeId: "minecraft:zombie", isTamed: false }, { id: "truck1" }));
-assert.ok(!isProtectedTarget({ typeId: "minecraft:creeper", isTamed: false }, { id: "truck1" }));
+assert.ok(isProtectedTarget({ typeId: "minecraft:wolf", getComponent: (id) => (id === "minecraft:tameable" ? { isTamed: true } : undefined) }, { id: "truck1" }));
+assert.ok(!isProtectedTarget({ typeId: "minecraft:zombie" }, { id: "truck1" }));
+assert.ok(!isProtectedTarget({ typeId: "minecraft:creeper" }, { id: "truck1" }));
 
 // 3. Radial shockwave impulse
 const truckPos = { x: 0, y: 64, z: 0 };

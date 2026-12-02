@@ -76,6 +76,18 @@ export async function drive(driver, ticks, { forward = 1, strafe = 0, handbrake 
   }
 }
 
+// Hold one player's movement vector ({ x: strafe, y: forward }) for the given ticks, through the
+// driverInput seam, whatever seat that player is in.
+export async function holdMovement(player, vector, ticks) {
+  const { movement } = driverInput;
+  driverInput.movement = rider => (rider.id === player.id ? vector : movement(rider));
+  try {
+    await wait(ticks);
+  } finally {
+    driverInput.movement = movement;
+  }
+}
+
 // A truck's health here is its Durability (ADR-0020); its minecraft:health is only the heart gauge.
 export function health(entity) {
   if (entity.typeId === "blake:monster_truck") return entity.getDynamicProperty(DURABILITY_PROPERTY) ?? DURABILITY;

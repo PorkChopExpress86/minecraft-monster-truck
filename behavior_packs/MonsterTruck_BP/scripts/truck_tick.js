@@ -82,10 +82,20 @@ import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
  * landing: landing.js's slice (the drop lifecycle).
  * hitCooldowns: entity id -> tick this truck last trampled it (contact.js).
  * jumpHeldAt: rider id -> last tick that rider held Jump (Space) while seated.
- * @typedef {Record<string, any> & {
+ * @typedef {{
  *   landing: import("./landing.js").LandingState,
  *   hitCooldowns: Map<string, number>,
  *   jumpHeldAt: Map<string, number>,
+ *   prevX?: number,
+ *   prevY?: number,
+ *   prevZ?: number,
+ *   riders?: string[],
+ *   driving?: ReturnType<typeof createDrivingState>,
+ *   shoreLift?: { topY: number, startTick: number },
+ *   shoreLiftGaveUp?: boolean,
+ *   lastShorelineStep?: number,
+ *   moltenUntil?: number,
+ *   pitchAngle?: number,
  * }} TruckState
  */
 
@@ -123,9 +133,9 @@ export function releaseTruck(truckId, state, input) {
  * @param {WorldDimension} dimension
  * @param {TruckState} state
  * @param {TickInput} input
- * @param {number} tick
+ * @param {number} tickNumber
  */
-export function tickTruck(truck, dimension, state, input, tick) {
+export function tickTruck(truck, dimension, state, input, tickNumber) {
   const { driverInput, getEntity, protectedRiders } = input;
   const loc = truck.location;
   if (state.prevX === undefined) {
@@ -139,7 +149,6 @@ export function tickTruck(truck, dimension, state, input, tick) {
   const dy = loc.y - state.prevY;
   const dz = loc.z - state.prevZ;
 
-  // Update state for next tick
   state.prevX = loc.x;
   state.prevY = loc.y;
   state.prevZ = loc.z;
@@ -148,16 +157,12 @@ export function tickTruck(truck, dimension, state, input, tick) {
   let velSpeed = 0;
   let vel;
   try {
-    vel = truck.getVelocity ? truck.getVelocity() : undefined;
-    if (vel) {
-      velSpeed = Math.hypot(vel.x, vel.z);
-    }
+    vel = truck.getVelocity();
+    velSpeed = Math.hypot(vel.x, vel.z);
   } catch {}
 
   const effectiveSpeed = Math.max(horizontalDist, velSpeed);
-  const tickNumber = tick;
 
-  // Compute heading vector
   let dirX = 0;
   let dirZ = 0;
   if (horizontalDist > 0.01) {
@@ -168,25 +173,24 @@ export function tickTruck(truck, dimension, state, input, tick) {
     dirZ = vel.z / velSpeed;
   } else {
     try {
-      const rot = truck.getRotation();
-      const rad = (rot.y + 90) * (Math.PI / 180);
-      dirX = Math.cos(rad);
-      dirZ = Math.sin(rad);
+      const facing = headingVector(truck.getRotation().y);
+      dirX = facing.x;
+      dirZ = facing.z;
     } catch {
       dirX = 1;
       dirZ = 0;
     }
   }
+  const heading = { x: dirX, z: dirZ };
 
-  // Perpendicular vector for lateral width
   const perpX = -dirZ;
   const perpZ = dirX;
 
   // Rider monitoring, thermal shielding, and safe dismount
-  const rideable = truck.getComponent ? truck.getComponent("minecraft:rideable") : undefined;
+  const rideable = truck.getComponent("minecraft:rideable");
   // A seat can hold a rider this script runtime cannot see (undefined): it stays a seat, so the rider
   // after it is not promoted to driver, but only seen riders are tracked.
-  const currentRiders = rideable && rideable.getRiders ? rideable.getRiders() : [];
+  const currentRiders = rideable?.getRiders() ?? [];
   const prevRiders = state.riders || [];
   state.riders = currentRiders.filter((r) => r != null).map((r) => r.id);
   // Jump is read for every rider through the driver-input seam's handbrake (the Jump button).
@@ -208,7 +212,6 @@ export function tickTruck(truck, dimension, state, input, tick) {
     return state.jumpHeldAt.has(player.id);
   };
 
-  // Check if truck is in lava or water
   let inLava = false;
   let inWater = false;
   try {
@@ -229,7 +232,7 @@ export function tickTruck(truck, dimension, state, input, tick) {
     }
   }
 
-  const driver = currentRiders.length > 0 ? currentRiders[0] : undefined;
+  const driver = currentRiders[0];
 
   // Script-driven driving (ADR-0017): W/S throttle, A/D steer the wheels, Jump held is
   // the handbrake. The truck's yaw is owned here; the driver's mouse only moves the camera.
@@ -289,16 +292,16 @@ export function tickTruck(truck, dimension, state, input, tick) {
   } catch {}
 
   // Coordinated Four-Wheel Steering: the front wheels show the A/D steering angle.
-  state.steerAngle = Math.round(drive.state.steer);
+  const steerAngle = Math.round(drive.state.steer);
   try {
-    truck.setProperty("blake:steer_angle", state.steerAngle);
+    truck.setProperty("blake:steer_angle", steerAngle);
   } catch {}
 
   const verticalVelocity = vel ? vel.y : dy;
 
   // Shoreline Step-Up: driving forward against a bank flush with the liquid surface or up to
   // 2 blocks above it lifts the truck out. Propulsion on liquids is the driving above.
-  const isNonAirNonLiquid = (b) => b && !b.isAir && b.typeId !== "minecraft:air" && !isLiquidBlock(b.typeId);
+  const isNonAirNonLiquid = (b) => b && !b.isAir && !isLiquidBlock(b.typeId);
   const forwardHeld = (driverControls.forward ?? 0) > 0.05;
   // A lift that gave up stays off until W is pressed again or the truck leaves that bank.
   if (!forwardHeld) delete state.shoreLiftGaveUp;
@@ -360,7 +363,7 @@ export function tickTruck(truck, dimension, state, input, tick) {
   }
 
   // Dual rooster-tail liquid wake particles and churning audio while moving across water or lava
-  if ((inWater || inLava) && effectiveSpeed > 0.08) {
+  if (inLiquid && effectiveSpeed > 0.08) {
     try {
       const leftX = loc.x - dirX * 1.6 + perpX * 0.85;
       const leftZ = loc.z - dirZ * 1.6 + perpZ * 0.85;
@@ -374,7 +377,7 @@ export function tickTruck(truck, dimension, state, input, tick) {
         if (tickNumber % 8 === 0) {
           dimension.playSound("random.splash", loc, { volume: 0.8, pitch: 0.75 });
         }
-      } else if (inLava) {
+      } else {
         dimension.spawnParticle("minecraft:lava_particle", { x: leftX, y: wakeY, z: leftZ });
         dimension.spawnParticle("minecraft:lava_particle", { x: rightX, y: wakeY, z: rightZ });
         if (tickNumber % 10 === 0) {
@@ -389,12 +392,12 @@ export function tickTruck(truck, dimension, state, input, tick) {
     location: loc,
     dy,
     verticalVelocity,
-    heading: { x: dirX, z: dirZ },
+    heading,
     facing: headingVector(drive.state.yaw),
     rideable,
     riderIds: state.riders,
     prevRiderIds: prevRiders,
-    inLiquid: inLava || inWater,
+    inLiquid,
     inLava,
     tick: tickNumber,
     getEntity,
@@ -403,15 +406,12 @@ export function tickTruck(truck, dimension, state, input, tick) {
   });
 
   // Dynamic Incline Pitch, after the drop lifecycle so this tick's takeoff or landing picks the branch.
-  const truckRot = truck.getRotation ? truck.getRotation() : { y: 0 };
-  const headRad = (truckRot.y + 90) * (Math.PI / 180);
-  const headX = Math.cos(headRad);
-  const headZ = Math.sin(headRad);
+  const facing = headingVector(truck.getRotation().y);
 
-  const frontX = loc.x + headX * AXLE_OFFSET;
-  const frontZ = loc.z + headZ * AXLE_OFFSET;
-  const rearX = loc.x - headX * AXLE_OFFSET;
-  const rearZ = loc.z - headZ * AXLE_OFFSET;
+  const frontX = loc.x + facing.x * AXLE_OFFSET;
+  const frontZ = loc.z + facing.z * AXLE_OFFSET;
+  const rearX = loc.x - facing.x * AXLE_OFFSET;
+  const rearZ = loc.z - facing.z * AXLE_OFFSET;
 
   const frontHeight = sampleGroundHeight(dimension, frontX, loc.y, frontZ);
   const rearHeight = sampleGroundHeight(dimension, rearX, loc.y, rearZ);
@@ -421,7 +421,7 @@ export function tickTruck(truck, dimension, state, input, tick) {
     rearHeight,
     currentPitch: state.pitchAngle || 0,
     isAirborne: Boolean(state.landing.isFalling),
-    inLiquid: inWater || inLava,
+    inLiquid,
     verticalVelocity,
     horizontalSpeed: effectiveSpeed
   });
@@ -432,7 +432,7 @@ export function tickTruck(truck, dimension, state, input, tick) {
   // Tire Trample, Molten Tire Trample, and heavy collisions with what the truck touches.
   stepContact(truck, dimension, {
     location: loc,
-    heading: { x: dirX, z: dirZ },
+    heading,
     speed: effectiveSpeed,
     moltenUntil: state.moltenUntil,
     hitCooldowns: state.hitCooldowns,
@@ -442,7 +442,7 @@ export function tickTruck(truck, dimension, state, input, tick) {
   // Foliage Shearing at any speed with a driver; Wood Demolition needs momentum.
   demolishAhead(dimension, {
     location: loc,
-    heading: { x: dirX, z: dirZ },
+    heading,
     speed: effectiveSpeed,
     hasDriver: Boolean(driver)
   });

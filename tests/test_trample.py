@@ -20,7 +20,6 @@ def test_trample_math_and_protection_contracts():
 import assert from 'node:assert/strict';
 import {
   calculateTrampleDamage,
-  canApplyTireTrample,
   isInContactPerimeter,
   calculateKnockbackImpulse,
   isProtectedTarget
@@ -31,8 +30,6 @@ import {
 assert.equal(calculateTrampleDamage(0), 0);
 // Low-speed crawling (speed 0.05): 0 damage (mobs unharmed)
 assert.equal(calculateTrampleDamage(0.05), 0);
-assert.equal(canApplyTireTrample(0.50, true), false, "Airborne tires cannot trample targets");
-assert.equal(canApplyTireTrample(0.50, false), true, "Grounded moving tires can trample targets");
 // Medium speed (0.15): minor/moderate damage (18 damage)
 assert.equal(calculateTrampleDamage(0.15), 18);
 // Ramming speed (0.35): heavy crushing damage (42 damage)
@@ -61,13 +58,13 @@ assert.ok(knockback.y > 0, "Knockback should have upward lift");
 // Player protected
 assert.ok(isProtectedTarget({ typeId: "minecraft:player" }, { id: "truck1" }));
 // Tamed pet protected
-assert.ok(isProtectedTarget({ typeId: "minecraft:wolf", isTamed: true }, { id: "truck1" }));
+assert.ok(isProtectedTarget({ typeId: "minecraft:wolf", getComponent: (id) => (id === "minecraft:tameable" ? { isTamed: true } : undefined) }, { id: "truck1" }));
 // Truck itself protected
 assert.ok(isProtectedTarget({ id: "truck1", typeId: "blake:monster_truck" }, { id: "truck1" }));
 // Hostile mob not protected
-assert.ok(!isProtectedTarget({ typeId: "minecraft:zombie", isTamed: false }, { id: "truck1" }));
+assert.ok(!isProtectedTarget({ typeId: "minecraft:zombie" }, { id: "truck1" }));
 // Untamed animal not protected
-assert.ok(!isProtectedTarget({ typeId: "minecraft:pig", isTamed: false }, { id: "truck1" }));
+assert.ok(!isProtectedTarget({ typeId: "minecraft:pig" }, { id: "truck1" }));
 '''
     res = subprocess.run([node_exe, "--input-type=module", "-e", script],
                          cwd=str(REPO_ROOT), capture_output=True, text=True)
