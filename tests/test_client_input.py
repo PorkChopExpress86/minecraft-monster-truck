@@ -4,6 +4,9 @@ import sys
 
 import pytest
 
+from frames import palette_shots
+from scripts.screenshot_judge import judge_palette
+
 from scripts import linux_input
 
 
@@ -708,17 +711,29 @@ def test_sneak_over_lava_is_controlled_by_a_sneak_that_lands_once_dry_land_is_in
         run_check("sneak_stays_seated_over_lava", World(riding_after_sneak=[1, 1]))
 
 
-def test_palette_screenshots_paint_each_color_and_capture_it():
+def test_palette_screenshots_paint_each_color_and_capture_it(tmp_path, monkeypatch):
     world = World()
     shots = []
+    rendered = palette_shots(tmp_path, client_checks.PALETTE)
+    monkeypatch.setattr(client_checks, "judge_palette", lambda shots: judge_palette(shots, min_paint_pixels=100))
     ctx = client_checks.Context(world, WorldInput(world), base=(0, -60, 0), sleep=lambda s: None,
-                                capture=lambda name: shots.append(name) or f"/shots/{name}/minecraft.png")
+                                capture=lambda name: shots.append(name) or rendered[name.split("/")[1]])
     detail = client_checks.CHECKS["palette_screenshots"](ctx)
     assert len(client_checks.PALETTE) == 16 and client_checks.PALETTE[0] == "red"
     assert shots == [f"palette/{color}" for color in client_checks.PALETTE]
     painted = [line.split()[-1] for line in world.commands if line.startswith("event entity")]
     assert painted == [f"blake:paint_{color}" for color in client_checks.PALETTE]
     assert "16" in detail
+
+
+def test_palette_screenshots_fail_when_a_color_shows_the_wrong_paint(tmp_path, monkeypatch):
+    world = World()
+    rendered = palette_shots(tmp_path, client_checks.PALETTE, painted={"lime": "green"})
+    monkeypatch.setattr(client_checks, "judge_palette", lambda shots: judge_palette(shots, min_paint_pixels=100))
+    ctx = client_checks.Context(world, WorldInput(world), base=(0, -60, 0), sleep=lambda s: None,
+                                capture=lambda name: rendered[name.split("/")[1]])
+    with pytest.raises(client_checks.CheckFailed, match="lime shot looks green"):
+        client_checks.CHECKS["palette_screenshots"](ctx)
 
 
 def test_palette_screenshots_fail_when_a_paint_event_is_refused():

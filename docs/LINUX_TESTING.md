@@ -6,6 +6,7 @@ Linux runs use the flatpak [Minecraft Bedrock Launcher](https://mcpelauncher.rea
 
 - The launcher is installed, signed in, and has downloaded the client version named by `linux_client_version` in `testing/bedrock.json` (currently 1.26.52.3).
 - Minecraft is closed at the start of each run; the runner launches it.
+- The desktop session is unlocked when a Client, Game or All run starts; a locked session blocks the run. From then on the runner holds a `kde-inhibit` lock, so the screen does not lock or blank until the run ends, and you can walk away. The client plays audio to a dummy device: no check judges audio, and a stalling audio device froze the client's rendering.
 - `spectacle` and `qdbus6` (KDE) are available for screenshots and window control.
 - Python 3.11 or later, and Node.js with npm (script syntax checks, Script API type check).
 - Docker, with the pinned `itzg/minecraft-bedrock-server` image available locally, for Scenario Runs.
@@ -13,7 +14,7 @@ Linux runs use the flatpak [Minecraft Bedrock Launcher](https://mcpelauncher.rea
 ## Commands
 
 ```bash
-./test-addon.sh            # All: static checks, Scenario Runs, then the Client Smoke Run
+./test-addon.sh            # All: static checks, Scenario Runs, the Client Input Run, then the Client Smoke Run
 ./test-addon.sh Setup      # Create .venv-testing, then Bootstrap
 ./test-addon.sh Bootstrap  # Create/refresh the Dedicated Test World only
 ./test-addon.sh Static     # Script API type check, pytest, validation, packaging; no game launch
@@ -21,7 +22,7 @@ Linux runs use the flatpak [Minecraft Bedrock Launcher](https://mcpelauncher.rea
 ./test-addon.sh Scenarios --only flotation_water,handbrake  # Just these scenarios, in configured order
 ./test-addon.sh Scenarios --only retrieval_full_health  # Opt-in scenarios (opt_in_scenarios in testing/bedrock.json) run only when named
 ./test-addon.sh Game       # Client Smoke Run only
-./test-addon.sh Client     # Client Input Run: real key presses in the real client (local only, not in All)
+./test-addon.sh Client     # Client Input Run only: real key presses in the real client (local only)
 ./test-addon.sh Client --only sneak_dismounts  # Just these input checks
 ./test-addon.sh Client --trace --only sneak_dismounts  # Also record the probe during every key hold
 ./test-addon.sh Client --diag probe.py  # Run probe.py's CHECKS instead (one-off measurements)
@@ -39,12 +40,12 @@ The runner deploys the add-on and the test-only harness into the Dedicated Test 
 The Linux client never surfaces script console output: `ContentLog*.txt` stays empty and the harness `[ADDON_TEST]` marker is absent from client output. A Linux run therefore passes on:
 
 - **world_load**: the client opened the Dedicated Test World, loaded the test behavior pack and the harness pack (from its `Pack Stack` lines), and spawned the player;
-- **screenshots**: at least two showcase captures, including the side-on view of a truck parked on a 1:2 ramp for Dynamic Incline Pitch;
+- **screenshots**: at least two showcase captures that show the trucks (at least 0.3% of the frame in the bare truck's red paint, `scripts/screenshot_judge.py`), including the side-on view of a truck parked on a 1:2 ramp for Dynamic Incline Pitch. A loading screen does not count;
 - **shutdown**: the game window is closed normally through a KWin script (the world is saved), with a SIGTERM to only the launched sandbox as fallback.
 
-`stages.gameplay` is `not_verified` on Linux. Gameplay pass/fail comes from headless Scenario Runs (ADR-0016). Screenshots still require human review.
+`stages.gameplay` is `not_verified` on Linux. Gameplay pass/fail comes from headless Scenario Runs (ADR-0016). No screenshot needs a person (ADR-0021).
 
-Before each capture the runner raises the window titled "Minecraft" through a temporary KWin script, then captures the active window with `spectacle`. Avoid using the desktop during a run.
+Before each capture the runner raises the window titled "Minecraft" through a temporary KWin script, checks that the launched Minecraft window is active, then captures it with `spectacle`. With any other window in front the capture is refused. Avoid using the desktop during a run.
 
 ## Scenario Runs
 
@@ -60,12 +61,12 @@ Add scenarios in `testing/scenarios/scenarios.js` and list them in `scenario_ser
 
 ## Client Input Run
 
-A Client Input Run presses real keys in the real client and asserts the outcome in the client's own world (ADR-0019). The same checks run on Windows (`WINDOWS_TESTING.md` lists the differences). It is local only: it takes the keyboard, so it is not part of All and never runs in CI. Step away from the desktop while it runs.
+A Client Input Run presses real keys in the real client and asserts the outcome in the client's own world (ADR-0019). The same checks run on Windows (`WINDOWS_TESTING.md` lists the differences). It takes the keyboard, so it never runs in CI. On Linux, All runs it after the Scenario Run (ADR-0021), so step away from the desktop while All or Client runs.
 
 1. The runner deploys the add-on plus the harness in probe mode. The harness publishes, every tick, the player's seat (`riding`), ticks spent out of a seat (`lost`), and the Sneak, Jump and look state on the `mt_probe` scoreboard instead of running the showcase.
 2. For the run only, `options.txt` gets `websockets_enabled:1`, `websocket_encryption:0`, and Sneak bound to K (a virtual Shift never reaches this launcher as Sneak; a real Shift does). Only those keys are restored afterwards; the game's other changes are kept.
 3. The client loads the Dedicated Test World. A user-level uinput virtual keyboard (`scripts/linux_input.py`, no root: `/dev/uinput` has a uaccess ACL for the seat user) types `/connect 127.0.0.1:<port>` into chat, and `scripts/client_ws.py` answers as the WebSocket server.
-4. Each check summons a fresh truck, seats the player in the Driver Seat, holds keys, and reads positions (`querytarget`) and the probe scoreboard: `w_drives`, `a_turns_left`, `d_turns_right`, `space_keeps_rider` (the player is in the seat on every tick the probe sees while Space is held), `s_brakes_and_reverses` (S brakes, then reverses straight back), `sneak_dismounts` (Sneak leaves the truck, the player stays out, stands on the floor 1.5 to 2.2 blocks out of the driver's door, and their Jump input is back on), `space_sneak_exits` (Sneak with the handbrake still held also gets the player out), `sneak_exits_afloat` (Sneak while floating in a pool sets the player down on dry land at its edge), `sneak_stays_seated_over_lava` (with no land within 4 blocks, Sneak over lava leaves the player seated), and `sneak_during_drop` (Sneak held while the truck drops 32 blocks keeps the player seated until it lands; after that, Sneak gets them out). Each check saves a screenshot under `client-input/`. `palette_screenshots` judges nothing: it paints one parked truck each of the 16 palette colors and saves a screenshot of each under `client-input/palette/<color>/`, for a person to compare.
+4. Each check summons a fresh truck, seats the player in the Driver Seat, holds keys, and reads positions (`querytarget`) and the probe scoreboard: `w_drives`, `a_turns_left`, `d_turns_right`, `space_keeps_rider` (the player is in the seat on every tick the probe sees while Space is held), `s_brakes_and_reverses` (S brakes, then reverses straight back), `sneak_dismounts` (Sneak leaves the truck, the player stays out, stands on the floor 1.5 to 2.2 blocks out of the driver's door, and their Jump input is back on), `space_sneak_exits` (Sneak with the handbrake still held also gets the player out), `sneak_exits_afloat` (Sneak while floating in a pool sets the player down on dry land at its edge), `sneak_stays_seated_over_lava` (with no land within 4 blocks, Sneak over lava leaves the player seated), and `sneak_during_drop` (Sneak held while the truck drops 32 blocks keeps the player seated until it lands; after that, Sneak gets them out). `third_person_view` (the chase camera shows the truck) and `cab_sightline` (from the Driver Seat in first person, the hood fills the lower part of the view and open sky the upper part, with no roof in the way) judge camera views. `palette_screenshots` paints one parked truck each of the 16 palette colors, saves a screenshot of each under `client-input/palette/<color>/`, and fails unless each shot shows its own color's paint texture. Each check saves a screenshot under `client-input/`.
 
 Before every key press a focus guard (a KWin script reporting the active window through the user journal) checks that the launched Minecraft window has focus. Any other window ends the run with every key released. The Claude desktop app raises itself while a background agent or a backgrounded command runs, so start a Client Input Run with nothing else running and run it in the foreground. Mouse look is not checked: virtual pointer motion reaches the game only while the pointer is over the window. The `steering` scenario turns the Simulated Driver's body and shows the truck does not follow; that is a scripted body rotation, not the mouse, so whether real mouse look steers stays a manual check (Proving Ground item 7).
 

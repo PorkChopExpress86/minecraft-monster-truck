@@ -409,7 +409,7 @@ class LauncherClient(ContentLogClient):
 
     def capture(self, directory):
         try:
-            return self.launcher.capture(directory)
+            return self.launcher.capture(directory, self.process)
         except self.launcher.ClientError as error:
             raise SetupError(str(error)) from error
 

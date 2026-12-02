@@ -1,6 +1,7 @@
 """Repository-owned Bedrock smoke runner (Windows and Linux). See docs/WINDOWS_TESTING.md and docs/LINUX_TESTING.md."""
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -14,14 +15,19 @@ import uuid
 if __package__:
     from .addon_packs import com_mojang_roots, read_json, write_json
     from .bedrock_client import client_for_platform
+    from .bedrock_linux import ClientError, stay_awake
     from .bedrock_world import SetupError, bootstrap, configure, deploy
+    from .screenshot_judge import shows_trucks
 else:
     from addon_packs import com_mojang_roots, read_json, write_json
     from bedrock_client import client_for_platform
+    from bedrock_linux import ClientError, stay_awake
     from bedrock_world import SetupError, bootstrap, configure, deploy
+    from screenshot_judge import shows_trucks
 
 
 ROOT = Path(__file__).resolve().parents[1]
+WINDOWS = os.name == "nt"
 
 
 def load_config(root):
@@ -125,21 +131,23 @@ def run_game(root, config, run_id, output, client=None):
         write_json(output / "shutdown.json", shutdown)
     result = client.finish(result, config, run_id, output)
     required = bool(config.get("showcase"))
-    capture_passed = len(screenshots) >= 2 if required else bool(result.get("screenshot"))
+    # A frame counts only when it shows the trucks: early frames catch the loading screen.
+    showcase_frames = [path for path in screenshots if shows_trucks(path)]
+    capture_passed = len(showcase_frames) >= 2 if required else bool(result.get("screenshot"))
     platform_stages = client.stages(result)
     result["stages"] = {
         "gameplay": platform_stages.pop("gameplay"),
         "content_logs": {"status": result["status"], "errors": list(result["errors"]),
                          "warnings": list(result["warnings"])},
         "screenshots": {"status": "passed" if capture_passed else "failed",
-                        "required": required, "attempts": attempts},
+                        "required": required, "showing_trucks": showcase_frames, "attempts": attempts},
         "shutdown": shutdown,
         **platform_stages,
     }
     result["coverage"] = {name: "not_verified" for name in
                           ("visual_appearance", "audio_playback", "player_input", "multiplayer", "other_devices")}
     if required and not capture_passed:
-        result["errors"].append("Showcase requires at least two successful screenshots")
+        result["errors"].append("Showcase requires at least two screenshots that show the trucks")
         result["status"] = "failed"
     if shutdown["status"] == "failed":
         result["errors"].append(shutdown["error"])
@@ -235,6 +243,7 @@ def main(argv=None, root=ROOT, client=None):
     output.mkdir(parents=True, exist_ok=True)
     report = {"run_id": run_id, "mode": args.mode, "started_utc": datetime.datetime.now(datetime.timezone.utc).isoformat(),
               "status": "blocked", "exit_code": 2}
+    held = contextlib.ExitStack()
     try:
         config = load_config(root)
         report["evidence"] = evidence(root, config)
@@ -268,13 +277,19 @@ def main(argv=None, root=ROOT, client=None):
                 if report["static"]["status"] != "passed":
                     report.update(status="failed", exit_code=1)
                     return report["exit_code"]
+            if args.mode in ("client", "game", "all") and not WINDOWS and client is None:
+                try:
+                    held.enter_context(stay_awake())
+                except ClientError as error:
+                    raise SetupError(str(error)) from error
             if args.mode == "scenarios" or (args.mode == "all" and "scenario_server" in config):
                 report["scenarios"] = run_scenario_stage(root, config, run_id, output, args.only)
                 if report["scenarios"]["status"] != "passed":
                     report.update(status="failed", exit_code=1)
                     return report["exit_code"]
-            if args.mode == "client":
-                # Client Input Run (ADR-0019): local only, and never part of All, since it takes over the desktop.
+            if args.mode == "client" or (args.mode == "all" and not WINDOWS):
+                # Client Input Run (ADR-0019): it takes over the keyboard, so All runs it on Linux only, where
+                # the run keeps the desktop awake (ADR-0021).
                 report["client_input"] = run_client_stage(root, config, run_id, output, args.only, args.trace, args.diag)
                 if report["client_input"]["status"] != "passed":
                     report.update(status="failed", exit_code=1)
@@ -298,6 +313,7 @@ def main(argv=None, root=ROOT, client=None):
         print(f"{report['status'].upper()}: {output / 'report.json'}", flush=True)
         if "error" in report:
             print(report["error"], flush=True)
+        held.close()
     return report["exit_code"]
 
 
