@@ -54,9 +54,9 @@ PALETTE = tuple(event.removeprefix("blake:paint_") for event in json.loads(
     .read_text(encoding="utf-8"))["minecraft:entity"]["events"] if event.startswith("blake:paint_"))
 # Bands of a first-person frame (fractions of its height, top 0) and what each must show. Run 2570602d measured
 # hood 67.7% of the lower band, and paint 12.5% (the A-pillar) and sky 77.0% of the upper band; the chase camera
-# showed 1.6% truck paint. A roof in the eye line fills the upper band with paint and leaves no sky.
+# showed 1.6% truck paint. A roof in the eye line fills the upper band with paint and leaves no sky; any other part there (run ec21eaf5: 40.3% sky) leaves too little.
 UPPER_BAND, LOWER_BAND = (0.0, 0.35), (0.6, 1.0)
-CAB_MIN_HOOD, CAB_MAX_ROOF, CAB_MIN_SKY = 0.30, 0.35, 0.40
+CAB_MIN_HOOD, CAB_MAX_ROOF, CAB_MIN_SKY = 0.30, 0.35, 0.60
 THIRD_PERSON_MIN_RED = 0.005
 RUN_OPTIONS = {"websockets_enabled": "1", "websocket_encryption": "0",
                "keyboard_type_0_key.sneak": SNEAK_KEY_CODE, "keyboard_type_1_key.sneak": SNEAK_KEY_CODE}
@@ -204,10 +204,19 @@ class Context:
         self.run(f"kill @e[type={self.entity}]", must_succeed=False)
         self.run("kill @e[type=item]", must_succeed=False)
         self.run(f"tp @s {bx + 0.5} {by} {bz + 0.5} 0 0")
-        # The client's summon takes no rotation (that overload needs an experiment), so tp sets the facing.
-        self.run(f"summon {self.entity} {tx} {ty} {tz}")
-        self.run(f"tp @e[type={self.entity}] {tx} {ty} {tz} 0 0")
-        self.sleep(0.5)
+        # The client's summon takes no rotation (that overload needs an experiment), so tp sets the facing. The
+        # add-on keeps the facing it first sees (truck_tick.js spawnYaw), so a tick between summon and tp keeps
+        # the summon's: then S reversed on a diagonal (run ec21eaf5). Summon again until the truck faces +Z.
+        for _ in range(3):
+            self.run(f"summon {self.entity} {tx} {ty} {tz}")
+            self.run(f"tp @e[type={self.entity}] {tx} {ty} {tz} 0 0")
+            self.sleep(0.5)
+            _, yaw = self.truck()
+            if abs(yaw_delta(0, yaw)) <= 5:
+                break
+            self.run(f"kill @e[type={self.entity}]", must_succeed=False)
+        else:
+            raise ClientInputError(f"Three summoned trucks kept facing {yaw:.1f} degrees, not +Z")
         self.run(f"ride @s start_riding @e[type={self.entity},c=1] teleport_rider")
         for _ in range(30):
             if self.probe("riding") == 1:

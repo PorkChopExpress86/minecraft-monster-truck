@@ -449,8 +449,10 @@ class World:
 
     def __init__(self, turn_per_key=None, lost=0, riding_after_sneak=0, mouse_turns_truck=0.0, jump_back_on=True,
                  s_speed=-7.4, player_y_after_sneak=-60.0, player_xz_after_sneak=(0.5, -9.5), riding_in_drop=1,
-                 fall_per_query=1.0, space_registers=True):
+                 fall_per_query=1.0, space_registers=True, summon_yaws=()):
         self.truck = {"x": 0.5, "y": -60.0, "z": 3.5, "yaw": 0.0}
+        # The facing each summoned truck keeps after the tp to +Z (the add-on keeps the facing it first saw).
+        self.summon_yaws = list(summon_yaws)
         self.player_yaw = 0.0
         self.riding = 1
         self.lost = lost
@@ -475,7 +477,7 @@ class World:
         self.commands.append(line)
         if line.startswith("summon "):
             _, _, x, y, z = line.split()
-            self.truck.update(x=float(x), y=float(y), z=float(z))
+            self.truck.update(x=float(x), y=float(y), z=float(z), yaw=self.summon_yaws.pop(0) if self.summon_yaws else 0.0)
         if line.startswith("fill") and line.endswith(" air") and self.truck["y"] > -60:
             self.falling = True
         if line.startswith("querytarget @e"):
@@ -747,3 +749,14 @@ def test_palette_screenshots_fail_when_a_paint_event_is_refused():
                                 capture=lambda name: name)
     with pytest.raises(client_checks.CheckFailed, match="cyan"):
         client_checks.CHECKS["palette_screenshots"](ctx)
+
+
+def test_a_truck_left_facing_away_from_plus_z_is_summoned_again():
+    world = World(summon_yaws=[63.0])
+    assert run_check("s_brakes_and_reverses", world)
+    assert sum(line.startswith("summon ") for line in world.commands) == 2
+
+
+def test_trucks_that_never_face_plus_z_stop_the_run():
+    with pytest.raises(client_checks.ClientInputError, match="facing 63.0"):
+        run_check("w_drives", World(summon_yaws=[63.0] * 3))
