@@ -1,3 +1,4 @@
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -6,6 +7,8 @@ import subprocess
 import sys
 
 import pytest
+
+from frames import loading_frame, truck_frame
 
 from scripts import bedrock_client as clients
 from scripts import bedrock_test as runner
@@ -469,7 +472,7 @@ def test_capture_failure_preserves_gameplay_and_each_attempt(project, monkeypatc
     captured = []
     def fail_capture(directory):
         if len(captured) < successes:
-            captured.append(str(directory / "minecraft.png"))
+            captured.append(truck_frame(directory / "minecraft.png"))
             return captured[-1]
         raise runner.SetupError("capture stage: grab_pixels timed out")
     client = FakeClient(verdict=await_pass, capture=fail_capture)
@@ -486,6 +489,27 @@ def test_capture_failure_preserves_gameplay_and_each_attempt(project, monkeypatc
     assert all("grab_pixels" in attempt["error"] for attempt in failures)
     assert len(failures) == len(captures["attempts"]) - successes
     assert result["coverage"]["player_input"] == "not_verified"
+
+
+def test_showcase_frames_without_trucks_do_not_count(project, monkeypatch, tmp_path):
+    root, config, world, logs = project
+    worlds.configure(root, config, world, logs, FakeClient())
+    config["showcase"] = True
+    ticks = iter(range(0, 200, 16))
+    monkeypatch.setattr(runner.time, "monotonic", lambda: next(ticks))
+
+    def await_pass(*args, **kwargs):
+        kwargs["on_poll"]()
+        kwargs["on_poll"]()
+        return {"status": "passed", "errors": [], "warnings": [],
+                "marker": json.loads(marker().split(clients.MARKER)[1])}
+
+    frames = iter([loading_frame, truck_frame, loading_frame])
+    client = FakeClient(verdict=await_pass, capture=lambda directory: next(frames)(directory / "minecraft.png"))
+    result = runner.run_game(root, config, "fresh", tmp_path, client=client)
+    assert result["status"] == "failed"
+    assert len(result["stages"]["screenshots"]["showing_trucks"]) == 1
+    assert "two screenshots that show the trucks" in " ".join(result["errors"])
 
 
 def test_shutdown_failure_keeps_gameplay_evidence(project, tmp_path):
@@ -531,3 +555,27 @@ assert.equal(removed, 3);
     result = subprocess.run([shutil.which("node"), "--input-type=module", "-e", script,
                              str(root / "testing/harness/assertions.js")], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize("windows,stages", [(False, ["static", "awake", "scenarios", "client", "game", "asleep"]),
+                                            (True, ["static", "game"])])
+def test_all_runs_every_automated_stage_for_the_platform(project, monkeypatch, windows, stages):
+    root, config, _, _ = project
+    config["scenario_server"] = {}
+    runner.write_json(root / "testing/bedrock.json", config)
+    ran = []
+    def stage(name):
+        return lambda *args, **kwargs: ran.append(name) or {"status": "passed"}
+    monkeypatch.setattr(runner, "WINDOWS", windows)
+    monkeypatch.setattr(runner, "run_static", stage("static"))
+    monkeypatch.setattr(runner, "run_scenario_stage", stage("scenarios"))
+    monkeypatch.setattr(runner, "run_client_stage", stage("client"))
+    monkeypatch.setattr(runner, "run_game", stage("game"))
+    @contextlib.contextmanager
+    def awake():
+        ran.append("awake")
+        yield
+        ran.append("asleep")
+    monkeypatch.setattr(runner, "stay_awake", awake)
+    assert runner.main(["all"], root=root) == 0
+    assert ran == stages

@@ -49,7 +49,7 @@ A disposable Minecraft Bedrock world reserved for repeatable verification of the
 _Avoid_: Personal world, production world
 
 **Client Smoke Run**:
-A verification run in the real Minecraft client that opens the Dedicated Test World, confirms the add-on loads and spawns without content errors, and captures screenshots for human visual review.
+A verification run in the real Minecraft client that opens the Dedicated Test World, confirms the add-on loads and spawns without content errors, and captures screenshots that must show the trucks.
 _Avoid_: Game test, live test, playtest
 
 **Client Input Run**:

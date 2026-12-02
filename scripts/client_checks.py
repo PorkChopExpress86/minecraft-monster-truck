@@ -22,12 +22,14 @@ try:
     from .bedrock_world import SetupError, bootstrap, dedicated_pack_ids, deploy
     from .client_ws import ChannelError, WsChannel, query_targets, score
     from .linux_input import FocusLost, VirtualInput
+    from .screenshot_judge import judge_palette, red_share, sky_share
 except ImportError:
     import bedrock_linux as linux
     from bedrock_client import await_client_load
     from bedrock_world import SetupError, bootstrap, dedicated_pack_ids, deploy
     from client_ws import ChannelError, WsChannel, query_targets, score
     from linux_input import FocusLost, VirtualInput
+    from screenshot_judge import judge_palette, red_share, sky_share
 
 PROBE = "mt_probe"  # testing/harness/client_probe.js
 # A virtual Shift never reaches the launcher as Sneak (real Shift does), so for the run Sneak is rebound to K,
@@ -43,6 +45,12 @@ DROP_HEIGHT = 32
 PALETTE = tuple(event.removeprefix("blake:paint_") for event in json.loads(
     (Path(__file__).resolve().parents[1] / "behavior_packs/MonsterTruck_BP/entities/monster_truck.entity.json")
     .read_text(encoding="utf-8"))["minecraft:entity"]["events"] if event.startswith("blake:paint_"))
+# Bands of a first-person frame (fractions of its height, top 0) and what each must show. Run 2570602d measured
+# hood 67.7% of the lower band, and paint 12.5% (the A-pillar) and sky 77.0% of the upper band; the chase camera
+# showed 1.6% truck paint. A roof in the eye line fills the upper band with paint and leaves no sky.
+UPPER_BAND, LOWER_BAND = (0.0, 0.35), (0.6, 1.0)
+CAB_MIN_HOOD, CAB_MAX_ROOF, CAB_MIN_SKY = 0.30, 0.35, 0.40
+THIRD_PERSON_MIN_RED = 0.005
 RUN_OPTIONS = {"websockets_enabled": "1", "websocket_encryption": "0",
                "keyboard_type_0_key.sneak": SNEAK_KEY_CODE, "keyboard_type_1_key.sneak": SNEAK_KEY_CODE}
 
@@ -413,9 +421,42 @@ def sneak_during_drop(ctx):
             f"tick the probe saw to the landing (sampled at {heights} blocks up); then Sneak got them out")
 
 
+def _view(ctx, preset, name):
+    """A screenshot through a camera preset. The HUD stays: hidden, it is saved with the player and the next run
+    cannot open chat (run 7a9d8872); the hotbar covers about 7% of the lower band."""
+    ctx.run(f"camera @s set {preset}")
+    ctx.sleep(1.0)
+    try:
+        return ctx.capture(name)
+    finally:
+        ctx.run("camera @s clear", must_succeed=False)
+
+
+def third_person_view(ctx):
+    """Proving Ground 5: the third-person chase camera shows the truck the player drives."""
+    ctx.fresh_truck()
+    shot = _view(ctx, "minecraft:third_person", "views/third_person")
+    share = red_share(shot)
+    if share < THIRD_PERSON_MIN_RED:
+        raise CheckFailed(f"the chase camera shows {share:.1%} truck paint (want at least {THIRD_PERSON_MIN_RED:.1%})")
+    return f"the chase camera shows the truck ({share:.1%} of the frame is its paint)"
+
+
+def cab_sightline(ctx):
+    """Proving Ground 6: from the Driver Seat in first person the hood shows below the eye line and the
+    windshield gives open sky above it, with no roof or pillar covering the view (ADR-0012)."""
+    ctx.fresh_truck()
+    shot = _view(ctx, "minecraft:first_person", "views/first_person")
+    hood, roof, sky = red_share(shot, LOWER_BAND), red_share(shot, UPPER_BAND), sky_share(shot, UPPER_BAND)
+    measured = f"hood {hood:.1%} of the lower band, paint {roof:.1%} and sky {sky:.1%} of the upper band"
+    if hood < CAB_MIN_HOOD or roof > CAB_MAX_ROOF or sky < CAB_MIN_SKY:
+        raise CheckFailed(f"the view from the Driver Seat is blocked or shows no hood: {measured}")
+    return "the Driver Seat sees the hood and open sky: " + measured
+
+
 def palette_screenshots(ctx):
-    """Not a judgement of looks: paints one parked truck each palette color and screenshots it from the same
-    spot, front three-quarter view, for a person (or Claude) to compare body, hood and wheel-hub accents."""
+    """Paints one parked truck each palette color, screenshots it from one fixed camera, and checks that each
+    shot shows its own color's paint texture (screenshot_judge.judge_palette)."""
     bx, by, bz = ctx.base
     tx, tz = bx + 0.5, bz + 3.5
     ctx.run("ride @s stop_riding", must_succeed=False)
@@ -424,6 +465,7 @@ def palette_screenshots(ctx):
     ctx.run(f"tp @e[type={ctx.entity}] {tx} {by} {tz} 0 0")
     # A fixed free camera, so the player's own view mode (first or third person) never puts them in the shot.
     ctx.run(f"camera @s set minecraft:free pos {tx + 4} {by + 2.5} {tz + 5} facing {tx} {by + 1} {tz}")
+    ctx.sleep(3.0)  # the summon's dust clears; in a shot it hides paint from the judge (run 2570602d)
     shots = {}
     try:
         for color in PALETTE:
@@ -434,12 +476,16 @@ def palette_screenshots(ctx):
             shots[color] = str(ctx.capture(f"palette/{color}"))
     finally:
         ctx.run("camera @s clear", must_succeed=False)
-    return f"{len(shots)} palette colors screenshotted for review: " + json.dumps(shots)
+    problems = judge_palette(shots)
+    if problems:
+        raise CheckFailed("; ".join(problems))
+    return f"each of the {len(shots)} palette colors shows its own paint"
 
 
 CHECKS = {check.__name__: check for check in
           (w_drives, a_turns_left, d_turns_right, s_brakes_and_reverses, space_keeps_rider, sneak_dismounts,
-           space_sneak_exits, sneak_exits_afloat, sneak_stays_seated_over_lava, sneak_during_drop, palette_screenshots)}
+           space_sneak_exits, sneak_exits_afloat, sneak_stays_seated_over_lava, sneak_during_drop, third_person_view,
+           cab_sightline, palette_screenshots)}
 
 
 def select_checks(only, checks=None):
@@ -500,10 +546,10 @@ def run_client_input(root, config, run_id, output, only=None, trace=False, diag=
             channel = WsChannel()
             frames = client_dir / "frames"
             frames.mkdir(exist_ok=True)
-            connect_client(keys, channel, lambda: linux.chat_open(linux.capture(frames)))
+            connect_client(keys, channel, lambda: linux.chat_open(linux.capture(frames, process)))
             channel.subscribe("PlayerMessage")
             ctx = Context(channel, keys, base=None, entity=config["entity_id"], trace=trace,
-                          capture=lambda name: linux.capture(mkdir(client_dir / name)))
+                          capture=lambda name: linux.capture(mkdir(client_dir / name), process))
             me = query_targets(ctx.run("querytarget @s"))[0]["position"]
             ctx.base = (math.floor(me["x"]), math.floor(me["y"]), math.floor(me["z"]))
             prepare_arena(ctx)
@@ -521,7 +567,7 @@ def run_client_input(root, config, run_id, output, only=None, trace=False, diag=
                 shot = client_dir / name
                 shot.mkdir(exist_ok=True)
                 with contextlib.suppress(Exception):
-                    entry["screenshot"] = linux.capture(shot)
+                    entry["screenshot"] = linux.capture(shot, process)
                 results.append(entry)
                 print(f"Client check {name}: {entry['status'].upper()} {entry.get('detail') or entry.get('error')}", flush=True)
         except (ClientInputError, ChannelError, FocusLost, linux.ClientError) as error:

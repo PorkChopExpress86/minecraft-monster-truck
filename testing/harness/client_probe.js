@@ -1,4 +1,4 @@
-import { system, world } from "@minecraft/server";
+import { HudVisibility, system, world } from "@minecraft/server";
 
 // Client Input Run probe (ADR-0019). The run reads the real client's world over a WebSocket, where
 // querytarget gives positions and facing but not who rides what, so each tick this publishes the player's
@@ -24,6 +24,11 @@ export function startClientProbe(run) {
   const objective = world.scoreboard.getObjective(OBJECTIVE) ?? world.scoreboard.addObjective(OBJECTIVE);
   objective.setScore("riding", 0);
   objective.setScore("lost", 0);
+  // The run types /connect into chat, which a hidden HUD never shows; the HUD is saved with the player, so
+  // whatever an earlier session left (run 7a9d8872 found it hidden) is reset on every join.
+  world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
+    if (initialSpawn) player.onScreenDisplay.setHudVisibility(HudVisibility.Reset);
+  });
   system.runInterval(() => {
     const player = world.getAllPlayers()[0];
     if (!player) return;

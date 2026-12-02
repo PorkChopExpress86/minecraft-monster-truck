@@ -1,0 +1,14 @@
+# One command for every automated check, and screenshots judged by machine
+
+`./test-addon.sh All` on Linux now runs Static, the full Scenario Run, the Client Input Run and the Client Smoke Run, in that order, under one run identifier, and the qualifying result of ADR-0018 adds the Client Input Run verdict. This amends ADR-0019, which kept the Client Input Run out of All because it takes the keyboard. That is still true, so All needs an idle desktop on Linux for the minute or two the Client Input Run lasts. A run that loses focus fails with `FocusLost`, not with a wrong verdict. CI is unchanged. The Smoke Run screenshot judge also applies to Windows runs; its thresholds were measured on Linux captures.
+
+All is meant to be left alone, so a client run on Linux holds a `kde-inhibit` lock (power and screensaver; `--notifications` stops kde-inhibit from starting its command) from the start of the Scenario Run to the end of the run. Plasma locks the session and powers the display off after 15 idle minutes, and with the display off KWin renders no frames and every screenshot hangs (runs bab7b333, 097499b9). Only the user can unlock a session, so a run that starts on a locked one is blocked at once. The client also plays audio to a dummy device: no check judges audio.
+
+No screenshot waits for a person any more. `scripts/screenshot_judge.py` compares each one with the resource pack's own paint textures:
+
+- A Client Smoke Run frame counts toward the two the showcase needs only if at least 0.3% of it is the bare truck's red paint. Showcase frames measured 0.85% or more and loading screens 0.02–0.04%, so the loading screen that the first frame catches no longer counts.
+- A capture is refused unless the launched Minecraft window is active. spectacle captures whatever window is active, and run e8ef9b81 passed with a frame of the desktop.
+- `palette_screenshots` fails unless each of the 16 shots shows its own color. The judge takes the pixels that change between shots (the paint), takes each shot's median color there so drifting clouds and dust do not count, fits one shading factor between the rendered paint and the texture colors, and needs each shot nearest its own color and within 20 RGB units of it. On run 7c7025f5 each shot was within 3.5 units, and every other color was at least 58 away.
+- `third_person_view` (Proving Ground 5) and `cab_sightline` (Proving Ground 6) judge camera views with the same paint and sky measurements. Their thresholds were measured on run 2570602d: the chase camera showed 1.6% truck paint (the check needs 0.5%), and from the Driver Seat the hood filled 67.7% of the lower band (needs 30%) while the upper band was 12.5% paint (at most 35%) and 77% sky (at least 40%).
+
+What stays manual is what a still frame cannot show: motion (wheel spin, chassis bob, particles), audio, and feel. The Proving Ground checklist lists those items. Approved by the maintainer on 2026-12-01.

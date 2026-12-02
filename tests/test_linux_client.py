@@ -39,7 +39,8 @@ def test_launch_loads_world_with_pinned_version_and_newest_updates_mod(launcher,
     monkeypatch.setattr(linux.subprocess, "Popen", lambda argv, **kwargs: calls.append((argv, kwargs)) or "process")
     assert linux.launch("addon test=+", "1.26.52.3", tmp_path / "client.log") == "process"
     argv, kwargs = calls[0]
-    assert argv[:4] == ["flatpak", "run", "--command=mcpelauncher-client", "io.mrarm.mcpelauncher"]
+    assert argv[:5] == ["flatpak", "run", "--command=mcpelauncher-client", "--env=SDL_AUDIO_DRIVER=dummy",
+                        "io.mrarm.mcpelauncher"]
     assert argv[argv.index("-dg") + 1] == str(data / "versions/1.26.52.3")
     assert argv[argv.index("-u") + 1] == "minecraft://?load=addon%20test%3D%2B"
     assert argv[argv.index("-m") + 1] == str(data / "mods/mcpelauncher-updates/1.26.45.1/x86_64") + "/"
@@ -167,7 +168,7 @@ class FakeLauncher:
         self.calls.append(("launch", name, version, log_path.name))
         return self.launch_fn(log_path)
 
-    def capture(self, directory):
+    def capture(self, directory, process):
         return "fixture.png"
 
     def close(self, client, output):
@@ -234,3 +235,32 @@ def test_linux_game_run_fails_when_a_deployed_pack_is_not_loaded(linux_project, 
     assert result["status"] == "failed"
     assert result["stages"]["world_load"]["status"] == "failed"
     assert any("missing pack " + world_setup.dedicated_pack_ids(config)[0] in error for error in result["errors"])
+
+
+def test_a_client_run_will_not_start_on_a_locked_session(monkeypatch):
+    monkeypatch.setattr(linux.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, "true\n", ""))
+    monkeypatch.setattr(linux.subprocess, "Popen", lambda *a, **k: pytest.fail("no inhibitor on a locked session"))
+    with pytest.raises(linux.ClientError, match="session is locked"):
+        with linux.stay_awake():
+            pytest.fail("the run must not start")
+
+
+def test_the_inhibitor_watches_the_runner_and_is_released_after_the_run(monkeypatch):
+    import os
+    launched, killed = [], []
+    class Inhibitor:
+        pid = 777
+        def poll(self):
+            return None
+        def wait(self, timeout):
+            return 0
+    monkeypatch.setattr(linux.subprocess, "run", lambda argv, **k: subprocess.CompletedProcess(argv, 0, "false\n", ""))
+    monkeypatch.setattr(linux.subprocess, "Popen", lambda argv, **k: launched.append(argv) or Inhibitor())
+    monkeypatch.setattr(linux.time, "sleep", lambda seconds: None)
+    monkeypatch.setattr(linux.os, "killpg", lambda pgid, sig: killed.append(pgid))
+    with linux.stay_awake():
+        assert not killed
+    # It runs only as long as this process lives, so a killed runner cannot leave the desktop unable to lock;
+    # --notifications is left out because with it kde-inhibit never starts its command.
+    assert launched == [["kde-inhibit", "--power", "--screenSaver", "tail", f"--pid={os.getpid()}", "-f", "/dev/null"]]
+    assert killed == [777]

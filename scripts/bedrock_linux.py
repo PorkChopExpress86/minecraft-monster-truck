@@ -1,4 +1,5 @@
 """Linux client control for the Bedrock smoke runner: flatpak mcpelauncher on KDE Wayland."""
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -63,7 +64,9 @@ def launch(world_name, version, log_path):
     game = data / "versions" / version
     if not (game / "lib").is_dir():
         raise ClientError(f"Minecraft {version} is not downloaded; open the launcher and download it first")
-    argv = ["flatpak", "run", "--command=mcpelauncher-client", APP_ID, "-dg", str(game),
+    # No check judges audio, and an audio device that stalls (the HDMI sink of a monitor powering off, a USB
+    # speakerphone) freezes the client's rendering, so test launches play to a dummy device (run bab7b333).
+    argv = ["flatpak", "run", "--command=mcpelauncher-client", "--env=SDL_AUDIO_DRIVER=dummy", APP_ID, "-dg", str(game),
             "-u", "minecraft://?load=" + quote(world_name, safe="")]
     mod = updates_mod(data)
     if mod:
@@ -72,6 +75,39 @@ def launch(world_name, version, log_path):
         # flatpak run execs into bwrap, so the new session's leader owns the whole sandbox.
         return subprocess.Popen(argv, stdout=stream, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
                                 start_new_session=True)
+
+
+@contextlib.contextmanager
+def stay_awake():
+    """Keep the desktop from locking or blanking the screen while a run uses the client.
+    A run is meant to be left alone, and Plasma locks after 15 idle minutes; the Client Input Run starts some
+    6 minutes into All, so it met a locked, dark screen (run bab7b333). Nothing can be captured or typed while
+    the session is locked, and only the user can unlock it, so a locked session stops the run before it starts."""
+    try:
+        locked = subprocess.run(["qdbus6", "org.freedesktop.ScreenSaver", "/ScreenSaver",
+                                 "org.freedesktop.ScreenSaver.GetActive"], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError) as error:
+        raise ClientError(f"Could not ask Plasma whether the session is locked: {error}") from error
+    if locked.stdout.strip() == "true":
+        raise ClientError("The desktop session is locked; unlock it and start the run again (the run keeps it "
+                          "unlocked from then on)")
+    # The inhibitor's command waits on this process, so a runner that is killed (no finally) still releases it.
+    try:
+        inhibitor = subprocess.Popen(["kde-inhibit", "--power", "--screenSaver",
+                                      "tail", f"--pid={os.getpid()}", "-f", "/dev/null"],
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    except FileNotFoundError as error:
+        raise ClientError("kde-inhibit is required to keep the screen awake during a client run") from error
+    try:
+        time.sleep(0.5)
+        if inhibitor.poll() is not None:
+            raise ClientError("kde-inhibit exited at once; the screen would lock during the run")
+        yield
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(inhibitor.pid, signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            inhibitor.wait(timeout=10)
 
 
 def process_group(pgid):
@@ -187,13 +223,20 @@ def run_kwin_script(work_dir, name, source):
         subprocess.run(scripting + ["org.kde.kwin.Scripting.unloadScript", KWIN_SCRIPT], capture_output=True, timeout=10)
 
 
-def capture(output):
+def capture(output, process):
+    """Screenshot the launched Minecraft window. spectacle captures whatever window is active, and KWin can
+    refuse the activation, so a capture with any other window in front is refused (run e8ef9b81 saved the
+    desktop and counted it as a showcase frame)."""
     from PIL import Image
 
     output = Path(output)
     target = output / "minecraft.png"
     try:
         activate_window(output)
+        try:
+            focus_guard(output, process)()
+        except FocusLost as error:
+            raise ClientError(f"no screenshot: {error}") from error
         subprocess.run(["spectacle", "--background", "--nonotify", "--activewindow",
                         "--no-decoration", "--no-shadow", "--output", str(target)],
                        capture_output=True, text=True, timeout=20, check=True)
