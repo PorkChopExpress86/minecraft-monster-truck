@@ -171,6 +171,11 @@ function retrieve(truck) {
 function chargeTruckHit(event) {
   const truck = event.hurtEntity;
   const state = durabilityState(truck);
+  // /kill hits for the gauge's health, which Durability would absorb: it always destroys the truck.
+  if (event.damageSource?.cause === "selfDestruct") {
+    event.damage = Math.max(event.damage, DURABILITY);
+    return;
+  }
   if (state.retrieving) {
     event.cancel = true;
     return;

@@ -1522,9 +1522,36 @@ async function incline_pitch({ dimension, origin, driver, run }) {
   return checks;
 }
 
+// /kill destroys a truck, from the server and from a player's command, as the Client Input Run's fresh_truck needs.
+async function kill_command({ dimension, origin, driver, run }) {
+  const seen = [];
+  const hurt = world.beforeEvents.entityHurt.subscribe(event => {
+    if (event.hurtEntity.typeId !== run.entity_id) return;
+    seen.push(`${event.damageSource.cause} ${event.damage} by ${event.damageSource.damagingEntity?.typeId}`);
+  });
+  const checks = [];
+  try {
+    for (const [label, source] of [["server", dimension], ["player", driver]]) {
+      const truck = spawnTruck(dimension, run, at(origin, 0, 6));
+      await wait(5);
+      seen.length = 0;
+      source.runCommand(`kill @e[type=${run.entity_id}]`);
+      await wait(5);
+      if (truck.isValid && truck.getComponent("minecraft:health").currentValue > 0) {
+        throw new Error(`a ${label}'s /kill left the truck alive; hurt events: ${JSON.stringify(seen)}`);
+      }
+      checks.push(`a ${label}'s /kill destroyed the truck (${seen.join("; ")})`);
+    }
+  } finally {
+    world.beforeEvents.entityHurt.unsubscribe(hurt);
+  }
+  return checks;
+}
+
 export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, shock_absorption,
   flotation_water, flotation_lava, trample, demolition, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
+  kill_command,
 };

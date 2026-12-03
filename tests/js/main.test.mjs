@@ -180,6 +180,17 @@ test("a mob's or hazard's blow that uses up the Durability lets the engine destr
   }
 });
 
+test("/kill destroys a truck at full Durability", () => {
+  const truck = addRetrievalTruck(210.5, 1000);
+  const runsBefore = fake.runs.length;
+  // /kill hits for the gauge's health (scenario kill_command: "selfDestruct 20 by undefined").
+  const event = hurt(truck, "selfDestruct", { damage: 20 });
+  runScheduled(runsBefore);
+  assert.equal(event.cancel, false, "the engine applies the kill");
+  assert.ok(event.damage >= truck.health, "the blow kills the truck through its gauge");
+  assert.equal(truck.spawned.length, 0, "no Vehicle Item");
+});
+
 test("two fatal blows in one tick return one Vehicle Item, not two", () => {
   const truck = addRetrievalTruck(220.5, 5);
   const runsBefore = fake.runs.length;
