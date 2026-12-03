@@ -452,8 +452,11 @@ def sneak_during_drop(ctx):
             raise CheckFailed("the truck never landed in 4 s of Sneak")
         if any(seat != 1 for seat, _ in seats):
             raise CheckFailed(f"Sneak during the drop put the player out of the seat (seat, truck y: {seats})")
-        lost = ctx.probe("lost")  # every tick since fresh_truck seated the player, between the samples too
-        if lost:
+        # Every tick since fresh_truck seated the player, between the samples too. The engine can drop the rider
+        # mid-fall and landing.js seats them again the next tick: that one tick is the reseat (runs dea284ef,
+        # 5de4699a); with the reseat disabled the player stays out (run 109563e1).
+        lost = ctx.probe("lost")
+        if lost > 1:
             raise CheckFailed(f"Sneak during the drop put the player out of the seat for {lost} ticks")
         heights = [round(y - by, 1) for _, y in seats if y > by + 0.1]
         if not heights:
@@ -473,7 +476,7 @@ def sneak_during_drop(ctx):
     finally:
         ctx.run(f"fill {platform} air", must_succeed=False)
     return (f"Sneak held through a {DROP_HEIGHT}-block drop kept the player in the Driver Seat: on every "
-            f"tick the probe saw to the landing (sampled at {heights} blocks up); then Sneak got them out")
+            f"sample to the landing ({heights} blocks up; {lost} ticks out by the probe); then Sneak got them out")
 
 
 def _view(ctx, preset, name):
