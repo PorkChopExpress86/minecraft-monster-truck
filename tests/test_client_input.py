@@ -449,8 +449,10 @@ class World:
 
     def __init__(self, turn_per_key=None, lost=0, riding_after_sneak=0, mouse_turns_truck=0.0, jump_back_on=True,
                  s_speed=-7.4, player_y_after_sneak=-60.0, player_xz_after_sneak=(0.5, -9.5), riding_in_drop=1,
-                 fall_per_query=1.0, space_registers=True, summon_yaws=()):
+                 fall_per_query=1.0, space_registers=True, summon_yaws=(), survives_kill=False):
         self.truck = {"x": 0.5, "y": -60.0, "z": 3.5, "yaw": 0.0}
+        self.truck_alive = True
+        self.survives_kill = survives_kill
         # The facing each summoned truck keeps after the tp to +Z (the add-on keeps the facing it first saw).
         self.summon_yaws = list(summon_yaws)
         self.player_yaw = 0.0
@@ -478,9 +480,14 @@ class World:
         if line.startswith("summon "):
             _, _, x, y, z = line.split()
             self.truck.update(x=float(x), y=float(y), z=float(z), yaw=self.summon_yaws.pop(0) if self.summon_yaws else 0.0)
+            self.truck_alive = True
+        if line.startswith("kill @e[type=blake:monster_truck]") and not self.survives_kill:
+            self.truck_alive = False
         if line.startswith("fill") and line.endswith(" air") and self.truck["y"] > -60:
             self.falling = True
         if line.startswith("querytarget @e"):
+            if not self.truck_alive:
+                return {"statusCode": -2147352576, "statusMessage": "No targets matched selector"}
             t = self.truck
             if self.falling:
                 t["y"] = max(-60.0, t["y"] - self.fall_per_query)
@@ -770,3 +777,8 @@ def test_old_trucks_die_behind_the_start_out_of_shot():
     for i in kills:
         moved = world.commands[i - 1].split()
         assert moved[:2] == ["tp", "@e[type=blake:monster_truck]"] and float(moved[4]) < 0, world.commands[i - 1]
+
+
+def test_a_truck_that_outlives_kill_stops_the_run():
+    with pytest.raises(client_checks.ClientInputError, match="1 trucks outlived /kill"):
+        run_check("w_drives", World(survives_kill=True))

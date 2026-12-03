@@ -200,6 +200,9 @@ class Context:
         bx, by, bz = self.base
         self.run(f"tp @e[type={self.entity}] {bx + 0.5} {by} {bz - 24}", must_succeed=False)
         self.run(f"kill @e[type={self.entity}]", must_succeed=False)
+        left = query_targets(self.run(f"querytarget @e[type={self.entity}]", must_succeed=False))
+        if left:
+            raise ClientInputError(f"{len(left)} trucks outlived /kill")
 
     def fresh_truck(self, at=(0.5, 3.5), up=0):
         """A new truck at arena offset `at` (x, z; default the start) and `up` blocks above the arena floor,
