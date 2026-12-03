@@ -760,3 +760,13 @@ def test_a_truck_left_facing_away_from_plus_z_is_summoned_again():
 def test_trucks_that_never_face_plus_z_stop_the_run():
     with pytest.raises(client_checks.ClientInputError, match="facing 63.0"):
         run_check("w_drives", World(summon_yaws=[63.0] * 3))
+
+
+def test_old_trucks_die_behind_the_start_out_of_shot():
+    world = World(summon_yaws=[63.0])
+    assert run_check("w_drives", world)
+    kills = [i for i, line in enumerate(world.commands) if line.startswith("kill @e[type=blake:monster_truck]")]
+    assert len(kills) == 2  # the one before the first summon, and the one after the truck that faced 63 degrees
+    for i in kills:
+        moved = world.commands[i - 1].split()
+        assert moved[:2] == ["tp", "@e[type=blake:monster_truck]"] and float(moved[4]) < 0, world.commands[i - 1]

@@ -194,6 +194,13 @@ class Context:
             raise ClientInputError(f"The harness probe published no {name!r} score; is the probe pack loaded?")
         return value
 
+    def clear_trucks(self):
+        """Kills every truck behind the start, out of shot: /kill tips a truck over and fades it out where it
+        stands, and a new truck there shows that body in the next screenshot (run dea284ef: 7.8% roof paint)."""
+        bx, by, bz = self.base
+        self.run(f"tp @e[type={self.entity}] {bx + 0.5} {by} {bz - 24}", must_succeed=False)
+        self.run(f"kill @e[type={self.entity}]", must_succeed=False)
+
     def fresh_truck(self, at=(0.5, 3.5), up=0):
         """A new truck at arena offset `at` (x, z; default the start) and `up` blocks above the arena floor,
         facing +Z, with the player in the Driver Seat."""
@@ -201,7 +208,7 @@ class Context:
         tx, tz = bx + at[0], bz + at[1]
         ty = by + up
         self.run("ride @s stop_riding", must_succeed=False)
-        self.run(f"kill @e[type={self.entity}]", must_succeed=False)
+        self.clear_trucks()
         self.run("kill @e[type=item]", must_succeed=False)
         self.run(f"tp @s {bx + 0.5} {by} {bz + 0.5} 0 0")
         # The client's summon takes no rotation (that overload needs an experiment), so tp sets the facing. The
@@ -214,7 +221,7 @@ class Context:
             _, yaw = self.truck()
             if abs(yaw_delta(0, yaw)) <= 5:
                 break
-            self.run(f"kill @e[type={self.entity}]", must_succeed=False)
+            self.clear_trucks()
         else:
             raise ClientInputError(f"Three summoned trucks kept facing {yaw:.1f} degrees, not +Z")
         self.run(f"ride @s start_riding @e[type={self.entity},c=1] teleport_rider")
@@ -505,7 +512,7 @@ def palette_screenshots(ctx):
     bx, by, bz = ctx.base
     tx, tz = bx + 0.5, bz + 3.5
     ctx.run("ride @s stop_riding", must_succeed=False)
-    ctx.run(f"kill @e[type={ctx.entity}]", must_succeed=False)
+    ctx.clear_trucks()
     ctx.run(f"summon {ctx.entity} {tx} {by} {tz}")
     ctx.run(f"tp @e[type={ctx.entity}] {tx} {by} {tz} 0 0")
     # A fixed free camera, so the player's own view mode (first or third person) never puts them in the shot.
