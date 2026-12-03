@@ -40,17 +40,14 @@ def generate():
     for x in [-14.1,14]:
         for z,y in [(-5,29),(-2,30),(1,31),(4,30),(7,29)]:add([x,y,z],[0.1,2,3],'shade')
 
-    # Realistic Exposed V8 Engine & Supercharger Blower
-    # Engine Block sitting in the front bay under cowl/hood
-    add([-7,27,-19],[14,7,10],'metal')
-    # Twin valve covers (angled look)
-    add([-8,33,-19],[4,2.5,9],'shade');add([4,33,-19],[4,2.5,9],'shade')
-    # Blower / Supercharger case rising through the hood
-    add([-4.5,33,-18],[9,4.5,8],'metal')
-    # Prominent triple-butterfly scoop air intake
-    add([-4,37.5,-19],[8,3,7],'metal')
-    # Scoop intake openings
-    add([-3.5,38,-19.2],[7,2,0.2],'rubber')
+    # V8 engine under the hood, with the supercharger blower and scoop rising through it. The driver's eye is
+    # about Y 36 (seat 1.15 plus the rider's eye), so everything above the cowl (Y 33) stays at or below Y 34.5,
+    # under the eye line: a taller blower blocked the windshield (client run ec21eaf5, ADR-0012 sightline).
+    add([-7,27,-19],[14,4,10],'metal')
+    add([-8,31,-19],[4,1.5,9],'shade');add([4,31,-19],[4,1.5,9],'shade')
+    add([-3,33,-18.5],[6,0.8,7.5],'metal')
+    add([-2.5,33.8,-19],[5,0.6,6],'metal')
+    add([-2,33.9,-19.2],[4,0.4,0.2],'rubber')
     # Dual side exhaust zoomie headers emerging under cab sides
     for side,x in [(-1,-14.5),(1,12.5)]:
         for z_off in [-6,-3,0,3]:
