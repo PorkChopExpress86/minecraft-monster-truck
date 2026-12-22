@@ -471,6 +471,7 @@ test("Sneak over water with no dry land in reach lets the rider swim", () => {
 // for an 8-block drop (run bbc0612d: it never reads as on the ground).
 function splash({ height = 8, liquid = "minecraft:water", riders = [createFakePlayer({ id: "driver" })] } = {}) {
   const world = scene({ riders, isOnGround: false });
+  world.dimension.waterlogged.add("minecraft:coral_fan");
   world.dimension.fillLayer(GROUND_Y - 1, liquid, 0, 0, 12);
   world.dimension.fillLayer(GROUND_Y - 2, liquid, 0, 0, 12);
   world.dimension.fillLayer(GROUND_Y - 3, liquid, 0, 0, 12);
@@ -493,18 +494,10 @@ test("a drop into deep water or lava is over once the truck floats: a rider who 
   }
 });
 
-test("underwater plants, bubble columns and waterlogged blocks are water: the truck floats, drives and lets a rider out", () => {
+test("a drop into underwater plants, a bubble column or coral ends as one into water does: the truck drives and lets a rider out", () => {
   // Each reads as its own block type, not as water, and a truck floats in it off the ground (run a2471823).
-  for (const [block, waterlogged] of [["seagrass"], ["kelp"], ["bubble_column"], ["coral_fan", true]]) {
-    const driver = createFakePlayer({ id: "driver" });
-    const { world } = splash({ height: 3, riders: [driver] });
-    for (const y of [1, 2, 3]) world.dimension.fillLayer(GROUND_Y - y, `minecraft:${block}`, 0, 0, 12);
-    if (waterlogged) {
-      const { getBlock } = world.dimension;
-      world.dimension.getBlock = (at) => Object.assign(getBlock(at), { isWaterlogged: getBlock(at).typeId === `minecraft:${block}` });
-    }
-    world.step(() => world.truck.moveTo({ y: GROUND_Y - 0.5 }, { velocity: { y: 0 } }));
-    world.step(() => world.truck.moveTo({}, { velocity: { y: 0 } }));
+  for (const block of ["minecraft:seagrass", "minecraft:kelp", "minecraft:bubble_column", "minecraft:coral_fan"]) {
+    const { world, riders: [driver] } = splash({ liquid: block });
     assert.ok(drivesWhenPressing(world, "driver"), `${block}: W drives the truck`);
     world.input.driverInput = fixedInput();
     world.step(() => world.truck.detach(driver));
@@ -512,6 +505,59 @@ test("underwater plants, bubble columns and waterlogged blocks are water: the tr
     assert.ok(!world.truck.seated.includes(driver), `${block}: the driver gets out`);
     assert.equal(driver.teleports.length, 0, `${block} is not dry land`);
   }
+});
+
+// A truck on a floor of waterlogged slabs bobs 0.50 to 0.63 above their floor and hardly ever reads as on the ground
+// (run f934aa65).
+function onWetSlabs() {
+  const driver = createFakePlayer({ id: "driver" });
+  const world = scene({ riders: [driver], truckAt: { x: 0.5, y: GROUND_Y + 0.54, z: 0.5 }, isOnGround: false, driverInput: fixedInput({ forward: 1 }) });
+  world.dimension.fillLayer(GROUND_Y, "minecraft:oak_slab");
+  world.dimension.waterlogged.add("minecraft:oak_slab");
+  return { world, driver };
+}
+
+test("on a floor of waterlogged slabs the truck drives without climbing the next slab", () => {
+  const { world } = onWetSlabs();
+  for (const y of [0.54, 0.5, 0.56, 0.61, 0.63, 0.57]) world.step(() => world.truck.moveTo({ y: GROUND_Y + y }));
+  assert.ok(world.truck.impulses.some((i) => i.z > 0), "W drives the truck");
+  assert.ok(world.truck.impulses.every((i) => i.y <= 0), "no Shoreline Step-Up lift");
+  world.dimension.setBlock(0, GROUND_Y + 1, 2, "minecraft:stone");
+  world.step();
+  assert.ok(world.truck.impulses.at(-1).y > 0, "a block on the slabs is climbed");
+});
+
+test("from a waterlogged slab the truck climbs what stands higher than its wheels, and only that", () => {
+  // Beyond the slab under the truck's middle: a dry slab is level with it; stairs, a fence and a full block are not.
+  for (const [ahead, isWet, climbs] of [
+    ["minecraft:tuff_slab", false, false], ["minecraft:tuff_slab", true, false], ["minecraft:stone", false, true],
+    ["minecraft:oak_stairs", false, true], ["minecraft:oak_stairs", true, true], ["minecraft:oak_fence", true, true],
+  ]) {
+    const { world } = onWetSlabs();
+    if (isWet) world.dimension.waterlogged.add(ahead);
+    for (let x = -3; x <= 3; x++) world.dimension.setBlock(x, GROUND_Y, 1, ahead);
+    world.step();
+    assert.equal(world.truck.impulses.some((i) => i.y > 0), climbs, `${isWet ? "waterlogged" : "dry"} ${ahead}`);
+  }
+});
+
+test("Sneak on a floor of waterlogged slabs lets the driver out at the door, as on dry ground", () => {
+  for (const z of [0.5, 0.9]) {
+    const { world, driver } = onWetSlabs();
+    world.step(() => world.truck.moveTo({ z }));
+    world.step(() => world.truck.detach(driver));
+    const { location } = driver.teleports.at(-1);
+    assert.equal(location.y, GROUND_Y + 1);
+    assert.ok(location.x > 0.5 + 1.125 + 0.3 && Math.abs(location.z - z) < 1, `out of the driver's door, at (${location.x}, ${location.z})`);
+  }
+});
+
+test("Sneak beside a jetty of waterlogged slabs sets the rider down on it", () => {
+  const { world, riders: [driver] } = splash();
+  world.dimension.waterlogged.add("minecraft:oak_slab");
+  world.dimension.setBlock(3, GROUND_Y - 1, 0, "minecraft:oak_slab");
+  world.step(() => world.truck.detach(driver));
+  assert.deepEqual(driver.teleports.map((t) => t.location), [{ x: 3.5, y: GROUND_Y, z: 0.5 }]);
 });
 
 test("while the truck still plunges, a rider who leaves is put back", () => {

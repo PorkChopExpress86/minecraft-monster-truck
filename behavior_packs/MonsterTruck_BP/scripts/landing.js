@@ -251,6 +251,11 @@ function restoreProtectedRiders(getEntity, landing, rideable) {
   }
 }
 
+// A truck over a waterlogged slab floats just above it, and its riders get out at the door as on dry ground.
+function isOverWetFloor(dimension, loc) {
+  return isDryFloor(dimension, Math.floor(loc.x), Math.floor(loc.y), Math.floor(loc.z));
+}
+
 /**
  * Advance the drop lifecycle by one tick. Mutates landing and protectedRiders; acts on the
  * truck, its riders, and the entities it lands on.
@@ -383,7 +388,7 @@ export function stepLanding(truck, dimension, landing, frame) {
         if (player && player.isValid && player.typeId === "minecraft:player") {
           if ((undoesExits || jumpedRecently?.(player)) && !player.isSneaking && rideable && rideable.addRider) {
             reseat(rideable, landing, prevRiderIds, player);
-          } else if (inLiquid) {
+          } else if (inLiquid && !isOverWetFloor(dimension, loc)) {
             // Sneak over liquid: set down on the nearest dry land. With none in reach, lava keeps the rider
             // seated and water lets them swim.
             const dryLand = findDryLanding(dimension, loc);

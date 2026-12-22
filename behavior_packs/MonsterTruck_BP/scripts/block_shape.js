@@ -97,3 +97,19 @@ export function isInTheWay(dimension, x, y, z, clearance) {
   return WAY_POINTS.some(([dx, dz]) =>
     lookDown(dimension, { x: x + dx, y: y + 0.99, z: z + dz }, 1)?.block.location.y === y);
 }
+
+/**
+ * Whether no part of the block at (x, y, z) that a ray can hit reaches above wheels at `truckY`. A truck afloat over a
+ * waterlogged slab is level with the slabs around it, wet or dry.
+ * @param {import("./truck_tick.js").WorldDimension} dimension
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ * @param {number} truckY
+ */
+export function isBelowWheels(dimension, x, y, z, truckY) {
+  return WAY_POINTS.every(([dx, dz]) => {
+    const hit = lookDown(dimension, { x: x + dx, y: y + 0.99, z: z + dz }, 1);
+    return hit?.block.location.y !== y || (hit.face !== "Down" && hitHeight(hit) <= truckY + 0.05);
+  });
+}
