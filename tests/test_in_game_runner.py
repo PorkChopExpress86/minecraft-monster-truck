@@ -328,6 +328,8 @@ def test_static_failure_stops_before_game_and_preserves_exit_code(project, monke
 
 def test_all_reports_blocked_when_automatic_setup_has_no_account(project, monkeypatch):
     root, _, _, _ = project
+    # On Linux the Client Input Run comes before the game stage and takes no injected client.
+    monkeypatch.setattr(runner, "run_client_stage", lambda *args: {"status": "passed"})
     assert runner.main(["all"], root=root, client=FakeClient()) == 2
     report = runner.read_json(root / "dist/bedrock-tests/latest.json")
     assert report["static"]["status"] == "passed"
