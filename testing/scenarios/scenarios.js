@@ -600,7 +600,7 @@ async function two_seat_drop({ dimension, origin, driver, run, spawnPlayer }) {
   checks.push(`the passenger who left ${leftAt} ticks after landing was put back in seat 1; ${probeTick} ticks after landing ` +
     `4 fall damage was cancelled for both riders (${inWindow.driver}, ${inWindow.passenger})`);
 
-  // Past the window (8 ticks from the re-seat), the same exit lets the passenger go and fall damage lands.
+  // Past the window (8 ticks from the landing), the same exit lets the passenger go and fall damage lands.
   await wait(12);
   rideable.ejectRider(passenger);
   const exitAt = system.currentTick - landedAt;
@@ -628,6 +628,65 @@ async function two_seat_drop({ dimension, origin, driver, run, spawnPlayer }) {
     throw new Error(`Fall protection leaked after the exit: ${JSON.stringify({ standing, after })}`);
   }
   checks.push(`after exiting, a 6-block on-foot fall hurts: driver ${standing.driver} -> ${after.driver}, passenger ${standing.passenger} -> ${after.passenger}`);
+  return checks;
+}
+
+// Sneak after a drop (#58): after one of under 3 blocks a rider who leaves is let go from the landing on; after one of 3
+// or more, exits are undone for 8 ticks from the landing, however often a rider leaves meanwhile, and neither rider's
+// exits hold up the other's. The exits are engine dismounts (ejectRider) with isSneaking unset; the add-on sees one on the
+// tick after. The client side is the Client Input Run check sneak_after_small_step.
+async function exits_after_landing({ dimension, origin, driver, run, spawnPlayer }) {
+  const checks = [];
+  const problems = [];
+  const passenger = spawnPlayer("SimulatedPassenger");
+  await wait(10);
+  for (const [height, exits] of [
+    [1, [["passenger", 0, "out"], ["driver", 3, "out"]]],
+    [2, [["driver", 0, "out"], ["passenger", 3, "out"]]],
+    [4, [["passenger", 0, "back"], ["passenger", 3, "back"], ["passenger", 6, "back"], ["driver", 9, "out"], ["passenger", 12, "out"]]],
+  ]) {
+    park(driver, origin);
+    park(passenger, origin);
+    resetArena(dimension, origin);
+    const platform = [at(origin, -4, 0, GROUND_Y + height - 1), at(origin, 4, 8, GROUND_Y + height - 1)];
+    fill(dimension, ...platform, "stone");
+    const truck = spawnTruck(dimension, run, at(origin, 0, 4, GROUND_Y + height));
+    await wait(10);
+    await board(driver, truck, 0);
+    await board(passenger, truck, 1);
+    const players = { driver, passenger };
+    const isAboard = player => riders(truck).some(rider => rider?.id === player.id);
+    await wait(10);
+    fill(dimension, ...platform, "air");
+    for (let tick = 0; tick < 40 && !(truck.isOnGround && truck.location.y < GROUND_Y + 0.05); tick++) await wait(1);
+    if (!truck.isOnGround) throw new Error(`the truck never landed after a ${height}-block drop`);
+    const landed = system.currentTick;
+    const seen = [];
+    for (const [who, after, expected] of exits) {
+      while (system.currentTick < landed + after) await wait(1);
+      truck.getComponent("minecraft:rideable").ejectRider(players[who]);
+      await wait(2);
+      const result = isAboard(players[who]) ? "back" : "out";
+      seen.push(`${who} left ${after} ticks after landing: ${result}`);
+      if (result !== expected) problems.push(`${height}-block drop: the ${who} who left ${after} ticks after landing is ${result}, not ${expected}`);
+    }
+    await wait(20);
+    for (const player of [driver, passenger]) {
+      if (isAboard(player)) problems.push(`${height}-block drop: ${player.name} is still aboard`);
+      if (health(player) !== PLAYER_MAX_HEALTH) problems.push(`${height}-block drop: hurt ${player.name}, health ${health(player)}`);
+    }
+    // Their protection ended with the exit: a fall on foot hurts.
+    for (const player of [driver, passenger]) {
+      const before = health(player);
+      player.applyDamage(4, { cause: EntityDamageCause.fall });
+      await wait(1);
+      if (!(health(player) < before)) problems.push(`${height}-block drop: ${player.name} still took no fall damage after leaving`);
+      player.getComponent("minecraft:health").resetToMaxValue();
+    }
+    checks.push(`${height}-block drop: ${seen.join(", ")}; both unhurt by the drop, and a later fall hurts both`);
+    truck.remove();
+  }
+  if (problems.length) throw new Error(problems.join("; "));
   return checks;
 }
 
@@ -2424,7 +2483,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
   flotation_water, flotation_lava, trample, spares_projectiles, heavy_collision, demolition, road_surface, foliage_shearing,
-  dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop,
+  dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop, exits_after_landing,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, shoreline_uneven_water, shoreline_uneven_lava, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
   liquid_drop_water, liquid_drop_lava, kill_command,
 };

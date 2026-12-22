@@ -9,6 +9,7 @@ import { HudVisibility, system, world } from "@minecraft/server";
 //   look     - the player's yaw in whole degrees, as scripts see it
 //   sneak_button - 1 while inputInfo reports the Sneak button pressed
 //   jump     - 1 while inputInfo reports the Jump button pressed (Space, the handbrake)
+//   grounded - ticks since the truck the player rides, or last rode, came down on the ground; -1 while it is off it
 export const OBJECTIVE = "mt_probe";
 
 // 1 while inputInfo reports the button pressed, 0 while not, -1 when inputInfo cannot be read.
@@ -24,11 +25,14 @@ export function startClientProbe(run) {
   const objective = world.scoreboard.getObjective(OBJECTIVE) ?? world.scoreboard.addObjective(OBJECTIVE);
   objective.setScore("riding", 0);
   objective.setScore("lost", 0);
+  objective.setScore("grounded", -1);
   // The run types /connect into chat, which a hidden HUD never shows; the HUD is saved with the player, so
   // whatever an earlier session left (run 7a9d8872 found it hidden) is reset on every join.
   world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
     if (initialSpawn) player.onScreenDisplay.setHudVisibility(HudVisibility.Reset);
   });
+  let truck;     // the truck the player rides or last rode
+  let touchdown; // the tick it came down on the ground, undefined while it is off it
   system.runInterval(() => {
     const player = world.getAllPlayers()[0];
     if (!player) return;
@@ -36,9 +40,16 @@ export function startClientProbe(run) {
     try {
       const vehicle = player.getComponent("minecraft:riding")?.entityRidingOn;
       if (vehicle?.typeId === run.entity_id) {
+        truck = vehicle;
         seat = vehicle.getComponent("minecraft:rideable").getRiders().findIndex(rider => rider?.id === player.id) + 1;
       }
     } catch {}
+    try {
+      touchdown = truck.isOnGround ? touchdown ?? system.currentTick : undefined;
+    } catch {
+      touchdown = undefined;
+    }
+    objective.setScore("grounded", touchdown === undefined ? -1 : system.currentTick - touchdown);
     objective.setScore("riding", seat);
     if (seat === 0) objective.addScore("lost", 1);
     objective.setScore("sneaking", player.isSneaking ? 1 : 0);
