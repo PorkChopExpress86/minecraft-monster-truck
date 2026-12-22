@@ -1,4 +1,8 @@
 entity.blake:monster_truck.name=Monster Truck
 item.blake:monster_truck_spawn_egg.name=Spawn Monster Truck
 item.blake:monster_truck_vehicle.name=Monster Truck Vehicle Item
-action.interact.ride.horse=Drive
+action.interact.ride.blake:monster_truck=Drive
+action.interact.ride.blake:monster_truck.touch=:horse_ride: Drive
+action.hint.exit.blake:monster_truck=Press :_input_key.sneak: to get out
+action.hint.exit.console.blake:monster_truck=Press :_input_key.sneak: to get out
+action.hint.exit.scheme.blake:monster_truck=Tap dismount to get out

@@ -54,3 +54,22 @@ def test_localization_exists():
     assert lang_path.exists(), "en_US.lang must exist"
     content = lang_path.read_text(encoding="utf-8")
     assert "entity.blake:monster_truck.name=" in content
+
+
+def test_the_pack_defines_its_own_mount_texts_and_changes_none_of_minecrafts():
+    """#52: a missing exit hint shows as a raw key on boarding, and a redefined vanilla key renames every other mount."""
+    lines = (REPO_ROOT / "resource_packs/MonsterTruck_RP/texts/en_US.lang").read_text(encoding="utf-8").splitlines()
+    texts = dict(line.split("=", 1) for line in lines if line.strip() and not line.startswith("##"))
+    assert [key for key in texts if "blake:" not in key] == [], "keys that belong to Minecraft"
+
+    entity = json.loads((REPO_ROOT / "behavior_packs/MonsterTruck_BP/entities/monster_truck.entity.json")
+                        .read_text(encoding="utf-8"))["minecraft:entity"]
+    prompt = entity["components"]["minecraft:rideable"]["interact_text"]
+    assert texts.get(prompt) == "Drive"
+    # The client looks up the form for the player's controls (console: keyboard and gamepad, scheme: touch), then the
+    # plain one, and shows the plain key itself when that is missing too. On touch, Sneak's button is a dismount button
+    # while riding (Client Input Run 0a22aabb), and Minecraft's own hints for horses name it so.
+    for form, button in (("", "sneak"), ("console.", "sneak"), ("scheme.", "dismount")):
+        hint = texts.get(f"action.hint.exit.{form}{entity['description']['identifier']}", "")
+        assert button in hint.lower(), f"{form or 'plain'} exit hint: {hint!r}"
+        assert not {"jump", "space"} & set(hint.lower().replace(":", " ").replace(".", " ").split()), hint
