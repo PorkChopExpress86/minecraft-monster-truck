@@ -8,6 +8,7 @@
   },
   "devDependencies": {
     "@minecraft/server": "2.10.0",
+    "@minecraft/vanilla-data": "1.26.52",
     "typescript": "7.0.2"
   }
 }
