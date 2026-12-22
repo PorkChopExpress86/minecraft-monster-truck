@@ -640,6 +640,66 @@ test("a bank with a part 3 above the surface in the truck's way is not climbed",
   }
 });
 
+// A truck floating at the face of a bank that starts at z 2, W held, its steps set by the test. bankTop(x, z) gives the
+// bank's top layer above the surface; undefined is water. Returns the vertical velocity the lift asks for each tick.
+function atTheBank({ x, z = 2 - 1.125, yaw = 0, bankTop }) {
+  const driver = createFakePlayer({ id: "driver" });
+  const world = scene({ riders: [driver], truckAt: { x, y: GROUND_Y + 0.6, z }, isOnGround: false, driverInput: fixedInput({ forward: 1 }) });
+  world.truck.rotation.y = yaw;
+  for (let bx = -8; bx <= 12; bx++) {
+    for (let bz = -8; bz <= 12; bz++) {
+      const top = bankTop(bx, bz);
+      if (top === undefined) world.dimension.setBlock(bx, GROUND_Y, bz, "minecraft:water");
+      else for (let y = 0; y <= top; y++) world.dimension.setBlock(bx, GROUND_Y + y, bz, "minecraft:dirt");
+    }
+  }
+  return {
+    world,
+    // Where the engine has the truck this tick, falling by gravity; returns the vertical velocity it is given.
+    liftAt(location) {
+      const before = world.truck.impulses.length;
+      world.step(() => world.truck.moveTo(location, { velocity: { y: -0.08 }, isOnGround: false }));
+      return -0.08 + world.truck.impulses.slice(before).reduce((sum, i) => sum + i.y, 0);
+    },
+  };
+}
+
+test("sliding along a slanted bank, the truck is held up until its middle is over the bank", () => {
+  // The bank's face runs diagonally; the truck slides along it with its middle over the water.
+  const { liftAt } = atTheBank({ x: 0.5, z: -0.9, yaw: -45, bankTop: (x, z) => (x + z >= 2 ? 1 : undefined) });
+  liftAt({});
+  const top = GROUND_Y + 2;
+  for (let step = 1; step <= 4; step++) {
+    const rise = liftAt({ x: 0.5 + step * 0.8, y: top + 0.1, z: -0.9 - step * 0.8 });
+    assert.ok(rise >= 0, `${(step * 1.13).toFixed(1)} blocks along the bank: let go at ${rise.toFixed(2)}`);
+  }
+  assert.ok(liftAt({ x: 3.5, y: top + 0.1, z: 1.5 }) < 0, "over the bank the lift lets go");
+});
+
+test("a higher part that comes in the way during the climb raises it", () => {
+  const { liftAt } = atTheBank({ x: 1.7, bankTop: (x, z) => (z < 2 ? undefined : x >= 3 ? 1 : 0) });
+  liftAt({});
+  const flush = GROUND_Y + 1;
+  assert.ok(liftAt({ y: flush + 0.2 }) < 0.01, "held at the flush bank's top");
+  assert.ok(liftAt({ x: 1.95, y: flush + 0.2 }) > 0.3, "its side now meets the part 1 higher: up it goes");
+});
+
+test("a bank it gave up on is tried again once the truck has moved along it", () => {
+  const { world, liftAt } = atTheBank({ x: 0.5, bankTop: (_, z) => (z < 2 ? undefined : 1) });
+  const lifted = () => liftAt({ y: GROUND_Y + 0.6 }) > 0;
+  for (let i = 0; i < SHORELINE_LIFT.maxTicks; i++) assert.ok(lifted(), "tries for maxTicks");
+  for (let i = 0; i < 10; i++) assert.ok(!lifted(), "then leaves it");
+  world.truck.location.x += 3;
+  assert.ok(lifted(), "3 blocks along the bank it tries again");
+});
+
+test("a closed door on a bank stands in the way", () => {
+  // 1 above the surface with a door on it: a wall to the truck, as a full block there would be.
+  const { world, liftAt } = atTheBank({ x: 0.5, bankTop: (_, z) => (z < 2 ? undefined : 1) });
+  for (const y of [2, 3]) world.dimension.setBlock(0, GROUND_Y + y, 2, "minecraft:iron_door");
+  assert.ok(liftAt({}) < 0);
+});
+
 test("plants on a bank do not add to its height", () => {
   for (const aboveSurface of [0, 2]) {
     const { climbedAt, peak } = shorelineClimb(aboveSurface, { plant: "minecraft:short_grass" });
@@ -1074,8 +1134,6 @@ test("wood demolition needs momentum over 0.25 blocks/tick; foliage shears at an
   assert.equal(empty.typeAt(1, GROUND_Y + 1, 1), "minecraft:oak_leaves", "no shearing without a driver");
 });
 
-// getRiders() can hold an empty slot for a rider this script runtime cannot see (a simulated player
-// spawned by another pack). The slot is still a seat: the rider after it is not promoted to driver.
 // A truck at top speed on a floor of `road` blocks at its own layer, with a few blocks set ahead of it (z 2).
 function driveOnRoad(road, restY, ahead = {}) {
   const world = scene({ truckAt: { x: 0.5, y: restY, z: 0.5 } });
@@ -1103,6 +1161,8 @@ test("wood that rises above the surface breaks, even from the surface's own laye
   assert.equal(driveOnRoad("minecraft:air", GROUND_Y, { 0: "minecraft:oak_slab" }).broken, 1, "and on full-height ground");
 });
 
+// getRiders() can hold an empty slot for a rider this script runtime cannot see (a simulated player
+// spawned by another pack). The slot is still a seat: the rider after it is not promoted to driver.
 test("an empty rider slot neither stops the tick nor promotes the passenger to driver", () => {
   const passenger = createFakePlayer({ id: "passenger" });
   const world = scene({ riders: [passenger], driverInput: fixedInput({ forward: 1 }) });

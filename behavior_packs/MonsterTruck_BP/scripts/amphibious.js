@@ -51,9 +51,6 @@ export function findDryLanding(dimension, truckLoc, reach = DRY_LAND_REACH) {
   return best;
 }
 
-// The most bank layers Shoreline Step-Up climbs, from the surface layer up: flush, 1 above, 2 above.
-const MAX_BANK_STEP = 3;
-
 // solidColumn[0] is the bank block level with the liquid block the truck floats in (below the
 // surface), then the blocks above it. A bank is a shoreline when its top is at most 2 blocks above
 // the liquid surface (stepHeight 1-3: flush, 1 above, 2 above); 3 or more above is a wall.
@@ -65,7 +62,7 @@ export function classifyShorelineColumn(solidColumn = []) {
   }
 
   return {
-    isShoreline: stepHeight >= 1 && stepHeight <= MAX_BANK_STEP,
+    isShoreline: stepHeight >= 1 && stepHeight <= 3,
     stepHeight
   };
 }
@@ -79,10 +76,8 @@ export function classifyShorelineColumn(solidColumn = []) {
 // truck is over the bank; maxTicks: when an unfinished lift gives up.
 export const SHORELINE_LIFT = { rate: 0.5, clearance: 0.2, maxTicks: 20 };
 
-// How far ahead of its collision box the truck looks for a bank, and how far past the point where the lift began
-// it is over the bank: the box's half width further on.
+// How far ahead of its collision box the truck looks for a bank.
 const SHORE_REACH = 0.375;
-export const SHORE_CROSSING = TRUCK_WIDTH / 2 + SHORE_REACH;
 // The push along one axis, as a share of the heading, that counts as driving at what lies that way. Leaning
 // against a wall beside the truck does not.
 const SHORE_PUSH = 0.25;
@@ -106,16 +101,30 @@ export function findBankTop(dimension, truckLoc, heading, surfaceY) {
     const edge = truckLoc[along] + Math.sign(heading[along]) * TRUCK_WIDTH / 2;
     const ahead = new Set([edge, edge + Math.sign(heading[along]) * SHORE_REACH].map(Math.floor));
     let step = 0;
+    let isWall = false;
     for (const a of ahead) {
       for (let c = Math.floor(truckLoc[across] - halfAcross); c <= Math.floor(truckLoc[across] + halfAcross); c++) {
         const [x, z] = along === "x" ? [a, c] : [c, a];
         const column = [0, 1, 2, 3].map((h) => isInTheWay(dimension, x, surfaceY + h, z, SHORELINE_LIFT.clearance));
-        step = Math.max(step, classifyShorelineColumn(column).stepHeight);
+        const { isShoreline, stepHeight } = classifyShorelineColumn(column);
+        isWall ||= stepHeight > 0 && !isShoreline;
+        step = Math.max(step, stepHeight);
       }
     }
-    if (step <= MAX_BANK_STEP) highest = Math.max(highest, step);
+    if (!isWall) highest = Math.max(highest, step);
   }
   return highest > 0 ? surfaceY + highest : undefined;
+}
+
+/**
+ * Whether the truck's middle is over a bank rather than the liquid. The bank may be lower there than at its
+ * highest part.
+ * @param {import("./truck_tick.js").WorldDimension} dimension
+ * @param {import("./truck_tick.js").Vector3} truckLoc
+ * @param {number} surfaceY height of the top liquid block's floor
+ */
+export function isOverBank(dimension, truckLoc, surfaceY) {
+  return isInTheWay(dimension, Math.floor(truckLoc.x), surfaceY, Math.floor(truckLoc.z), SHORELINE_LIFT.clearance);
 }
 
 // Vertical velocity for this tick of the lift: climb at the lift rate, easing in so the truck's

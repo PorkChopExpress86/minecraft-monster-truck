@@ -454,8 +454,10 @@ async function crush_stomp({ dimension, origin, driver, run, spawnPlayer }) {
   return checks;
 }
 
-// Driving downhill is not a drop (#49). Pigs stand beside the lane, in reach of a Crush Stomp and out of the
-// wheels' way; the same row beside a 4-block ledge shows that a stomp there hits them.
+// Driving down steps is not a drop as long as the truck touches down at least every 3 blocks of height (#49). It does
+// on 1-block steps 2 or more apart and, at half throttle, on stair blocks; faster down stairs it flies off the top
+// and lands 4.5 blocks lower (run 33171fd0), which is a drop and is not tested here. Pigs stand beside the lane, in
+// reach of a Crush Stomp and out of the wheels' way; the same rows beside a 4-block ledge show that a stomp hits them.
 async function downhill_no_stomp(context) {
   const checks = [];
   for (const descent of [
@@ -465,18 +467,20 @@ async function downhill_no_stomp(context) {
     { label: "1-block steps 2 apart at full throttle", rise: 1, length: 2, steps: 8, forward: 1 },
     { label: "stair blocks at half throttle", rise: 1, length: 1, steps: 8, forward: 0.5, stairs: true },
   ]) {
-    const { hits, airTicks } = await driveDown(context, descent);
+    const { hits, deepest } = await driveDown(context, descent);
     // Crush Stomp deals contact damage; Tire Trample deals entity-attack damage.
     const crushed = hits.filter(hit => hit.cause === EntityDamageCause.contact).length;
     if (descent.stomps && !crushed) throw new Error(`${descent.label}: no Crush Stomp reached the pigs beside the lane, so sparing them proves nothing`);
+    if (!descent.stomps && deepest >= 3) throw new Error(`${descent.label}: the truck flew ${deepest.toFixed(2)} blocks down between touchdowns, a real drop`);
     if (!descent.stomps && crushed) throw new Error(`${descent.label}: driving down Crush Stomped ${crushed} of the pigs beside the lane`);
-    checks.push(`${descent.label}: ${crushed ? `Crush Stomp hit ${crushed} of the pigs beside the lane` : "no Crush Stomp"} (${airTicks} ticks off the ground)`);
+    checks.push(`${descent.label}: ${crushed ? `Crush Stomp hit ${crushed} of the pigs beside the lane` : "no Crush Stomp"} (at most ${deepest.toFixed(2)} blocks down between touchdowns)`);
   }
   return checks;
 }
 
-// Drive off a plateau and down `steps` steps, each `rise` high and `run` long, to flat ground, past a row of pigs
-// that stand still 3.2 blocks from the lane's middle. Returns the hits the truck dealt and its ticks off the ground.
+// Drive off a plateau and down `steps` steps, each `rise` high and `length` long, to flat ground, between two rows of
+// pigs that stand still 3.2 blocks from the lane's middle, one per block. Returns the hits the truck dealt and the
+// most height it lost between two touchdowns.
 async function driveDown({ dimension, origin, driver, run }, { label, rise, length, steps, forward, stairs = false }) {
   park(driver, origin);
   resetArena(dimension, origin);
@@ -493,20 +497,26 @@ async function driveDown({ dimension, origin, driver, run }, { label, rise, leng
     }
   }
   const pigs = [];
-  for (let z = edge; z <= bottom + 12; z += 2) {
-    const pig = dimension.spawnEntity("minecraft:pig", at(origin, 3.2, z, GROUND_Y + heightAt(z) + (stairs && z < edge + steps ? 1 : 0)));
-    pig.addEffect("slowness", 1200, { amplifier: 255, showParticles: false });
-    pigs.push(pig);
+  for (let z = edge; z <= bottom + 6; z++) {
+    for (const x of [-3.2, 3.2]) {
+      const pig = dimension.spawnEntity("minecraft:pig", at(origin, x, z, GROUND_Y + heightAt(z) + (stairs && z < edge + steps ? 1 : 0)));
+      pig.addEffect("slowness", 1200, { amplifier: 255, showParticles: false });
+      pigs.push(pig);
+    }
   }
   const truck = spawnTruck(dimension, run, at(origin, 0, -3, GROUND_Y + rise * steps));
   await wait(10);
   await board(driver, truck, 0);
-  let airTicks = 0;
+  let deepest = 0;
+  let touchdownY = GROUND_Y + rise * steps;
   const hits = await recordTruckHits(async () => {
     await drive(driver, 200, {
       forward,
       onTick: () => {
-        if (!truck.isOnGround) airTicks++;
+        if (truck.isOnGround) {
+          deepest = Math.max(deepest, touchdownY - truck.location.y);
+          touchdownY = truck.location.y;
+        }
         return truck.location.z - origin.z > bottom + 14;
       },
     });
@@ -514,7 +524,7 @@ async function driveDown({ dimension, origin, driver, run }, { label, rise, leng
   if (truck.location.z - origin.z < bottom + 10) throw new Error(`${label}: truck stopped at z ${(truck.location.z - origin.z).toFixed(1)}`);
   truck.remove();
   for (const pig of pigs) if (pig.isValid) pig.remove();
-  return { hits, airTicks };
+  return { hits, deepest };
 }
 
 async function shock_absorption({ dimension, origin, driver, run }) {
@@ -987,6 +997,21 @@ async function shoreline_uneven(context, liquid) {
       }
     }
   }
+  // The higher part starts a block further back: the truck meets it only once the climb has begun.
+  const stepped = `${liquid}, bank flush with the surface with 2 above on the left from a block further back`;
+  try {
+    checks.push(await climbShore(context, liquid, stepped, 2, () => {
+      bank(0, 2, 1)();
+      fill(dimension, at(origin, 1, 41), at(origin, 5, 41, GROUND_Y + 1), "air");
+    }));
+  } catch (error) {
+    failures.push(String(error));
+  }
+  try {
+    checks.push(await climbSlantedShore(context, liquid));
+  } catch (error) {
+    failures.push(String(error));
+  }
   // Grass on a bank does not make it higher (at 2 above the surface, one more block would be a wall).
   const label = `${liquid}, bank 2 above the surface with short grass on it`;
   try {
@@ -1000,6 +1025,47 @@ async function shoreline_uneven(context, liquid) {
   }
   if (failures.length) throw new Error(`${failures.length} banks not climbed: ${failures.map(f => f.slice(0, 260)).join(" || ")} || passed: ${checks.join(" | ")}`);
   return checks;
+}
+
+// A bank 2 above the surface whose face runs at a slant, met at a sharper one: the truck slides along it while it
+// climbs, and must be held up until it is over the bank rather than fall back in and start again.
+async function climbSlantedShore({ dimension, origin, driver, run }, liquid) {
+  const label = `${liquid}, slanted bank 2 above the surface`;
+  park(driver, origin);
+  resetArena(dimension, origin);
+  await wait(5);
+  fill(dimension, at(origin, -11, 24, GROUND_Y - 3), at(origin, 11, 50, GROUND_Y - 1), liquid);
+  for (let x = -11; x <= 11; x++) {
+    fill(dimension, at(origin, x, 40 + Math.round(x * Math.tan(Math.PI / 12)), GROUND_Y - 3), at(origin, x, 79, GROUND_Y + 1), "stone");
+  }
+  // The truck starts out in the pool; the driver gets in from a pier, not out of the lava.
+  const pier = at(origin, -10, 30);
+  fill(dimension, { ...pier, y: GROUND_Y - 3 }, { ...pier, y: GROUND_Y - 1 }, "stone");
+  const truck = spawnTruck(dimension, run, at(origin, -8, 31, GROUND_Y - 0.4), -50);
+  await wait(10);
+  await board(driver, truck, 0, pier);
+  let lifted;
+  let up;
+  let fellBack = 0;
+  const trace = [];
+  await drive(driver, 120, {
+    onTick: tick => {
+      const { x, y, z } = truck.location;
+      const height = y - GROUND_Y;
+      if (lifted === undefined && height > 0.3) lifted = tick;
+      if (lifted === undefined) return false;
+      trace.push([tick, +(x - origin.x).toFixed(1), +(z - origin.z).toFixed(1), +height.toFixed(2)]);
+      if (height < 0) fellBack++;
+      if (height > 1.9 && truck.isOnGround) up ??= tick;
+      return up !== undefined && tick > up + 3;
+    },
+  });
+  if (up === undefined || up - lifted > 25 || fellBack) {
+    throw new Error(`${label}: up ${up === undefined ? "never" : `${up - lifted} ticks after the lift began`}, ${fellBack} ticks back in the liquid [tick, x, z, y] ${JSON.stringify(trace.filter((_, i) => i % 3 === 0).slice(0, 30))}`);
+  }
+  if (health(driver) !== PLAYER_MAX_HEALTH) throw new Error(`${label}: rider hurt, health ${health(driver)}`);
+  truck.remove();
+  return `${label}: on the bank ${up - lifted} ticks after the lift began, never back in the liquid; rider unhurt`;
 }
 
 async function shoreline_uneven_water(context) {
@@ -1212,8 +1278,8 @@ async function spares_projectiles({ dimension, origin, driver, run, spawnPlayer 
     park(driver, origin);
     resetArena(dimension, origin);
     const landing = kind === "land";
-    // Lying on the ground: within the tires' reach on the drive, within the Crush Stomp radius for the landing.
-    const lane = landing ? [[1.6, 20], [1.6, 21], [-1.6, 20], [-1.6, 21]] : [[1.6, 20], [1.6, 23], [-1.6, 20], [-1.6, 23]];
+    // Lying on the ground under the truck: it drives over them, or lands on them.
+    const lane = landing ? [[0.6, 20], [0.6, 20.8], [-0.6, 20], [-0.6, 20.8]] : [[0.6, 20], [0.6, 23], [-0.6, 20], [-0.6, 23]];
     const things = {};
     things.thrown_trident = await throwTrident(...lane[0]);
     park(thrower, origin);
@@ -1230,9 +1296,14 @@ async function spares_projectiles({ dimension, origin, driver, run, spawnPlayer 
     const truck = withTruck ? spawnTruck(dimension, run, landing ? at(origin, 0, 20, GROUND_Y + 4) : at(origin, 0, 12)) : undefined;
     const paths = {};
     const reached = new Set();
-    const inReach = location => (landing
-      ? horizontal(location, truck.location) < CRUSH_STOMP_RADIUS
-      : isInContactPerimeter(location, truck.location, { x: 0, z: 1 }));
+    // The snowball flies by within the tires' or the Crush Stomp's reach; the rest end up under the truck's body.
+    const inReach = (name, location) => {
+      if (name !== "snowball") {
+        return Math.max(Math.abs(location.x - truck.location.x), Math.abs(location.z - truck.location.z)) < TRUCK_WIDTH / 2
+          && truck.location.y < GROUND_Y + 0.1;
+      }
+      return landing ? horizontal(location, truck.location) < CRUSH_STOMP_RADIUS : isInContactPerimeter(location, truck.location, { x: 0, z: 1 });
+    };
     const hits = await recordTruckHits(async () => {
       for (let tick = 0; tick < 30; tick++) {
         // In flight beside the truck as it goes by or lands.
@@ -1246,14 +1317,14 @@ async function spares_projectiles({ dimension, origin, driver, run, spawnPlayer 
         await wait(1);
         for (const [name, e] of Object.entries(things)) {
           (paths[name] ??= []).push(e.isValid ? { ...e.location } : undefined);
-          if (truck && e.isValid && inReach(e.location)) reached.add(name);
+          if (truck && e.isValid && inReach(name, e.location)) reached.add(name);
         }
       }
     });
     const result = { before, paths, hits, trident: things.thrown_trident, pigHit: pig && hits.some(hit => hit.target.id === pig.id) };
     if (truck && (landing ? truck.location.y > GROUND_Y + 0.1 : truck.location.z - origin.z < 30)) throw new Error(`${kind}: the truck did not complete the pass (${JSON.stringify(truck.location)})`);
     const missed = Object.keys(things).filter(name => truck && !reached.has(name));
-    if (missed.length) throw new Error(`${kind}: ${missed.join(", ")} never came within the truck's reach, so sparing it proves nothing`);
+    if (missed.length) throw new Error(`${kind}: ${missed.join(", ")} never came under or beside the truck, so sparing it proves nothing`);
     truck?.remove();
     return result;
   };
@@ -1261,7 +1332,7 @@ async function spares_projectiles({ dimension, origin, driver, run, spawnPlayer 
   const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
   const checks = [];
   const touched = [];
-  for (const [kind, label] of [["drive", "driven past at 1 block/tick"], ["land", "landed beside from 4 blocks"]]) {
+  for (const [kind, label] of [["drive", "driven over at 1 block/tick"], ["land", "landed on from 4 blocks"]]) {
     const alone = await pass(kind, false);
     const beside = await pass(kind, true);
     if (!beside.pigHit) throw new Error(`${label}: the pig in the same place was not hit, so sparing the rest proves nothing`);
@@ -2163,7 +2234,7 @@ async function level_on_flat({ dimension, origin, driver, run }) {
 
   // Drive across a level field with rows of them, slowly and at full throttle, then through a passage
   // 2 blocks high. The truck body is 1.95 tall, so the ceiling is just above it.
-  const cross = async (label, forward, limit, build) => {
+  const cross = async (label, forward, limit, build, meets) => {
     park(driver, origin);
     resetArena(dimension, origin);
     build();
@@ -2171,9 +2242,11 @@ async function level_on_flat({ dimension, origin, driver, run }) {
     await wait(10);
     await board(driver, truck, 0);
     const seen = [];
+    let met = 0;
     await drive(driver, 160, {
       forward,
       onTick: () => {
+        if (meets(truck.location)) met++;
         const pitch = truck.getProperty("blake:pitch_angle");
         if (pitch) seen.push(`${pitch} at z ${(truck.location.z - origin.z).toFixed(1)}`);
         if (Math.abs(pitch) > limit) wrong.push(`${label}: ${seen.at(-1)}`);
@@ -2181,17 +2254,21 @@ async function level_on_flat({ dimension, origin, driver, run }) {
       },
     });
     if (truck.location.z - origin.z < 40) throw new Error(`${label}: truck stopped at z ${(truck.location.z - origin.z).toFixed(1)}`);
+    if (met < 5) throw new Error(`${label}: the truck met what it was to cross on only ${met} ticks, so staying level proves nothing`);
     truck.remove();
-    checks.push(`${label}: pitch never over ${limit} degrees`);
+    checks.push(`${label}: pitch never over ${limit} degrees, on or under it for ${met} ticks`);
   };
   const rows = (blocks) => () => {
     for (let z = 5; z < 40; z++) if (z % 3 === 0) fill(dimension, at(origin, -3, z), at(origin, 3, z), blocks[z / 3 % blocks.length]);
   };
+  // The block at an axle, and the block just above the truck's roof.
+  const onRow = ({ x, y, z }) => [-1, 1].some(end => !dimension.getBlock({ x, y, z: z + end * PITCH_AXLE_SPAN / 2 }).isAir);
+  const underCeiling = ({ x, y, z }) => dimension.getBlock({ x, y: y + 2, z }).typeId === "minecraft:stone";
   const passage = () => fill(dimension, at(origin, -4, 12, GROUND_Y + 2), at(origin, 4, 30, GROUND_Y + 2), "stone");
   for (const [pace, forward] of [["a third of", 0.33], ["full", 1]]) {
-    await cross(`meadow at ${pace} throttle`, forward, 0, rows(["short_grass", "poppy", "torch", "rail"]));
-    await cross(`carpets at ${pace} throttle`, forward, atMost(1 / 16), rows(["white_carpet"]));
-    await cross(`passage 2 blocks high at ${pace} throttle`, forward, 0, passage);
+    await cross(`meadow at ${pace} throttle`, forward, 0, rows(["short_grass", "poppy", "torch", "rail"]), onRow);
+    await cross(`carpets at ${pace} throttle`, forward, atMost(1 / 16), rows(["white_carpet"]), onRow);
+    await cross(`passage 2 blocks high at ${pace} throttle`, forward, 0, passage, underCeiling);
   }
   if (wrong.length) throw new Error(`${wrong.length} readings tilted: ${wrong.slice(0, 25).join("; ")}`);
   return checks;

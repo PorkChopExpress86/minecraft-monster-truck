@@ -71,6 +71,7 @@ So a single lift out of lava either stalls (peaks +0.66 to +0.78) or launches (+
 | Scaffolding | passes through | 1.0 |
 | Water, lava, seagrass | passes through, with `includeLiquidBlocks: true` too | floats |
 | Bottom slab, bed, closed bottom trapdoor, repeater | 0.5, 0.5625, 0.1825, 0.125 | the same |
+| Closed door, open trapdoor, ladder | hit only along the edge the block fills, missed at its middle (run b3f3cf4a) | not tried |
 | Farmland and grass path, soul sand | 0.9375, 0.875 | 0.9375 (soul sand not tried) |
 | Composter, cauldron | 0.125, 0.3125 (the hollow) | 1.0 |
 
@@ -80,7 +81,18 @@ So a single lift out of lava either stalls (peaks +0.66 to +0.78) or launches (+
 
 ## Falling: the first ticks are slow
 
-A truck driven off a ledge loses 0.12, 0.22, 0.34, 0.44, 0.53, 0.63, 0.72 and 0.81 blocks in its first eight ticks of fall, and `isOnGround` reads false from the first of them (run 1dfbe880). It passes the 0.25 blocks/tick that marks a fall only on the third tick, 0.34 blocks below the ledge. `landing.js` therefore measures a drop from the height the truck last stood at (`restY`). `isOnGround` read true for at least one tick on every 1-block step and stair block driven down, at half and at full throttle, so steps do not add up to a drop.
+A truck driven off a ledge loses 0.12, 0.22, 0.34, 0.44, 0.53, 0.63, 0.72 and 0.81 blocks in its first eight ticks of fall, and `isOnGround` reads false from the first of them (run 1dfbe880). It passes the 0.25 blocks/tick that marks a fall only on the third tick, 0.34 blocks below the ledge. `landing.js` therefore measures a drop from the height the truck last stood at (`restY`).
+
+Driven down steps, the truck does not touch each one. The most height it lost between two ticks with `isOnGround` true (runs 330e144b and 33171fd0):
+
+| Descent | Half throttle | 0.65 | 0.8 | Full |
+|---|---|---|---|---|
+| 1-block steps 3 apart | not tried | | | 1.0 |
+| 1-block steps 2 apart | 1.0 | | | 2.0 |
+| Stair blocks, 1:1 | 2.5 | 2.5 | 4.5 | 4.5 |
+| 1-block steps 1 apart | 2.0 | 3.0 | 4.0 | 6.0 |
+
+So at speed down a 1:1 flight the truck flies off the top, lands 3 or more blocks lower, and Crush Stomps by the 3-block rule. Measured from the third tick, as before #49, those flights lost 0.34 blocks: 4.0 and more stomped then too, 3.0 did not.
 
 ## Liquid motion per tick is noisy
 

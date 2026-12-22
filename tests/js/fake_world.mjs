@@ -4,11 +4,12 @@
 // behavior_packs/MonsterTruck_BP/scripts/truck_tick.js.
 
 // Block shapes as a downward engine raycast at the block's middle reports them (bedrock-physics.md, "Block shapes",
-// run 7e8b5905): top of the block above its own floor; every other block is full height. A function gives the top
+// runs 7e8b5905 and b3f3cf4a): top of the block above its own floor; every other block is full height. A function gives the top
 // at a point; a block it is undefined at has nothing for the ray to hit there.
 const TOPS = {
   "minecraft:oak_slab": 0.5, "minecraft:tuff_slab": 0.5, "minecraft:trapdoor": 0.1825,
   "minecraft:oak_fence": ({ x, z }) => (Math.hypot(x - Math.floor(x) - 0.5, z - Math.floor(z) - 0.5) < 0.18 ? 1 : undefined),
+  "minecraft:iron_door": ({ x }) => (x - Math.floor(x) < 0.1825 ? 1 : undefined),
   "minecraft:white_carpet": 0.0625, "minecraft:wooden_pressure_plate": 0.0625, "minecraft:rail": 0.0625,
   "minecraft:oak_stairs": ({ z }) => (z - Math.floor(z) < 0.5 ? 0.5 : 1), "minecraft:snow_layer": 0.125, "minecraft:poppy": 0.6, "minecraft:torch": 0.6, "minecraft:short_grass": 0.7,
 };

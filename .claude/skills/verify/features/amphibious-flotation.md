@@ -7,7 +7,7 @@ The monster truck features buoyant amphibious flotation, enabling continuous tra
 - `amphibious-buoyancy`: Truck floats continuously on the surface of water and lava without sinking or stalling.
 - `amphibious-propulsion`: Driven by W forward throttle and A/D steering at full overland cruising speed (1.1 blocks/tick).
 - `thermal-shielding`: Seated driver and passenger take zero fire or lava damage while traversing or resting in molten lava.
-- `shoreline-step-up`: Automatically climbs shoreline banks level with, 1 block above, or 2 blocks above the liquid surface without player jump inputs.
+- `shoreline-step-up`: Automatically climbs shoreline banks level with, 1 block above, or 2 blocks above the liquid surface without player jump inputs, up to the highest part in the truck's way where the height varies.
 - `shoreline-wall-stop`: A 3-block vertical shoreline wall halts the vehicle, keeping it safely afloat in the liquid without climbing.
 - `liquid-sneak-safety`: Sneaking while floating over water or lava dismounts the player onto adjacent dry land; if no dry land is reachable over lava, the player remains seated to prevent fatal burns.
 
@@ -28,8 +28,8 @@ Preconditions:
 - **Water flotation verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only flotation_water`. The scenario asserts that the truck floats, achieves overland cruising speed across water, steers, and successfully climbs a 1-block shoreline bank.
 - **Lava flotation & thermal shielding.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only flotation_lava`. The scenario asserts that the truck traverses lava, riders take zero heat or burn damage, and Molten Tire Trample ignites impacted targets.
 - **Liquid start from rest.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only liquid_start_water,liquid_start_lava`. The scenario asserts <= 0.10 block drift over 20 idle ticks, immediate forward propulsion on W, steering deflection on A/D, and deceleration to rest on throttle release in both liquids.
-- **Shoreline Step-Up verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only shoreline_step`. The scenario asserts climbing flush, 1-block, and 2-block banks in water and lava within 20 ticks without jumping, with rider unhurt.
-- **Shoreline 3-block wall refusal.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only shoreline_wall`. The scenario asserts that driving against a 3-block vertical wall above liquid stops the truck for 20+ ticks without climbing past the face.
+- **Shoreline Step-Up verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only shoreline_step`. The scenario asserts climbing flush, 1-block, and 2-block banks in water and lava within 20 ticks without jumping, with rider unhurt. `-Only shoreline_uneven_water,shoreline_uneven_lava` asserts the same for banks of uneven height, a slanted bank, and a bank with grass on it.
+- **Shoreline 3-block wall refusal.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only shoreline_wall`. The scenario asserts that driving against a 3-block vertical wall above liquid stops the truck for 20+ ticks without climbing past the face, also when only one side of the bank is that high.
 - **Client safe liquid dismount.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Client -Only sneak_exits_afloat,sneak_stays_seated_over_lava -Trace`. The runner asserts that sneaking near land places the player on dry ground, while sneaking over lava with no land in reach keeps the player safely in the cab.
 
 ## Gotchas
