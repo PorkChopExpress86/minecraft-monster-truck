@@ -10,6 +10,7 @@ import { HudVisibility, system, world } from "@minecraft/server";
 //   sneak_button - 1 while inputInfo reports the Sneak button pressed
 //   jump     - 1 while inputInfo reports the Jump button pressed (Space, the handbrake)
 //   grounded - ticks since the truck the player rides, or last rode, came down on the ground; -1 while it is off it
+//   wheel_speed, wheels_locked - that truck's blake:wheel_speed and blake:wheels_locked, as the client is sent them
 export const OBJECTIVE = "mt_probe";
 
 // 1 while inputInfo reports the button pressed, 0 while not, -1 when inputInfo cannot be read.
@@ -50,6 +51,10 @@ export function startClientProbe(run) {
       touchdown = undefined;
     }
     objective.setScore("grounded", touchdown === undefined ? -1 : system.currentTick - touchdown);
+    try {
+      objective.setScore("wheel_speed", truck.getProperty("blake:wheel_speed"));
+      objective.setScore("wheels_locked", truck.getProperty("blake:wheels_locked") ? 1 : 0);
+    } catch {}
     objective.setScore("riding", seat);
     if (seat === 0) objective.addScore("lost", 1);
     objective.setScore("sneaking", player.isSneaking ? 1 : 0);

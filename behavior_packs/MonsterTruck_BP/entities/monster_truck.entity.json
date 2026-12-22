@@ -33,6 +33,20 @@
           ],
           "default": 0,
           "client_sync": true
+        },
+        "blake:wheel_speed": {
+          "type": "int",
+          "range": [
+            -36,
+            36
+          ],
+          "default": 0,
+          "client_sync": true
+        },
+        "blake:wheels_locked": {
+          "type": "bool",
+          "default": false,
+          "client_sync": true
         }
       }
     },

@@ -610,6 +610,49 @@ def cab_sightline(ctx):
     return "the Driver Seat sees the hood and open sky: " + measured
 
 
+def wheel_views(ctx):
+    """#56: side-on shots of the truck reversing and sliding to a stop on Space, for a person to look at (#30), with what
+    the client was sent to roll the wheels by at each shot."""
+    bx, by, bz = ctx.base
+
+    def shoot(keys, seconds, name, camera_z, distance, run_up=0.0):
+        """Hold the keys, after `run_up` seconds of W, and capture the truck from its side as it passes the camera."""
+        at = f"{bx + 0.5 + distance} {by + 1.5} {bz + camera_z}"
+        ctx.run(f"camera @s set minecraft:free pos {at} facing {bx + 0.5} {by + 1} {bz + camera_z}")
+        shots = []
+
+        def look():
+            wheels = {score: ctx.probe(score) for score in ("wheel_speed", "wheels_locked")}
+            if wheels["wheel_speed"] and abs(ctx.truck()[0]["z"] - bz - camera_z) < distance * 0.8:
+                shots.append({**wheels, "paint": red_share(ctx.capture(f"wheels/{name}_{len(shots) + 1}"))})
+            return len(shots) >= 3
+        try:
+            if run_up:
+                ctx.hold(["w"], run_up)
+            ctx.hold(keys, seconds, until=look)
+        finally:
+            ctx.run("camera @s clear", must_succeed=False)
+        shown = [shot for shot in shots if shot["paint"] >= THIRD_PERSON_MIN_RED]
+        if not shown:
+            raise CheckFailed(f"no shot shows the truck on the move while {name.replace('_', ' ')}: {shots}")
+        return shown
+
+    ctx.fresh_truck(at=(0.5, 30.5))
+    reverse = shoot(["s"], 4.0, "reversing", camera_z=22, distance=7)
+    if any(shot["wheel_speed"] >= 0 or shot["wheels_locked"] for shot in reverse):
+        raise CheckFailed(f"reversing, the wheels were not sent as rolling backward and free: {reverse}")
+    ctx.fresh_truck()
+    brake = shoot(["space"], 2.0, "braking_on_space", camera_z=40, distance=11, run_up=1.5)
+    if any(shot["wheel_speed"] <= 0 or not shot["wheels_locked"] for shot in brake):
+        raise CheckFailed(f"sliding on Space, the rear wheels were not sent as locked and the front as rolling: {brake}")
+    ctx.sleep(1.0)
+    rest = ctx.probe("wheel_speed")
+    if rest:
+        raise CheckFailed(f"at rest the wheels still turn {rest} degrees a tick")
+    return (f"reversing, the wheels were sent {[shot['wheel_speed'] for shot in reverse]} degrees a tick; sliding on Space "
+            f"{[shot['wheel_speed'] for shot in brake]} with the rear ones locked; at rest 0. Shots are in client-input/wheels")
+
+
 def palette_screenshots(ctx):
     """Paints one parked truck each palette color, screenshots it from one fixed camera, and checks that each
     shot shows its own color's paint texture (screenshot_judge.judge_palette)."""
@@ -642,7 +685,7 @@ CHECKS = {check.__name__: check for check in
           (w_drives, a_turns_left, d_turns_right, s_brakes_and_reverses, space_keeps_rider, sneak_dismounts,
            space_sneak_exits, sneak_exits_afloat, sneak_stays_seated_over_lava, sneak_during_drop,
            sneak_after_splash, sneak_after_small_step, third_person_view,
-           cab_sightline, palette_screenshots)}
+           cab_sightline, wheel_views, palette_screenshots)}
 
 
 def select_checks(only, checks=None):

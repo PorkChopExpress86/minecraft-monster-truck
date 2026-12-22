@@ -1485,3 +1485,43 @@ test("the truck owns its yaw and shows steering and pitch on its properties", ()
   world.step(() => { world.truck.rotation = { x: 0, y: 90 }; }); // a yaw the engine left on the truck
   assert.deepEqual(world.truck.rotation, { x: 0, y: 0 }, "a parked truck does not spin");
 });
+
+// The wheel speed the client is sent, in degrees a tick: one turn of the 12.5 px tire covers 4.9 blocks, capped at 36
+// (#56). The fake engine moves the truck exactly as far as it is driven, unless `held` keeps it in place.
+function wheelsWhile({ controls, speed = 0, ticks = 1, held = false, isOnGround = true, liquid }) {
+  const driver = createFakePlayer({ id: "driver" });
+  const world = scene({ riders: [driver], isOnGround, driverInput: fixedInput(controls) });
+  if (liquid) world.dimension.fillLayer(GROUND_Y, liquid, 0, 0, 12);
+  world.step();
+  world.state.driving = { ...world.state.driving, speed };
+  for (let i = 0; i < ticks; i++) {
+    const { speed: v } = world.state.driving;
+    world.step(() => held || world.truck.moveTo({ z: world.truck.location.z + v }, { velocity: { z: v } }));
+  }
+  const { "blake:wheel_speed": rolls, "blake:wheels_locked": locked } = world.truck.properties;
+  return { rolls, locked };
+}
+
+test("the wheels turn with the truck: forward, in reverse, no faster than the cap, and not at rest", () => {
+  // 0.2 blocks a tick, less one tick of coasting, is about 14 degrees; top speed (1.1) would be 81.
+  const { rolls } = wheelsWhile({ controls: { forward: 0.2 / DRIVING.topSpeed }, speed: 0.2 });
+  assert.equal(rolls, 15);
+  assert.deepEqual(wheelsWhile({ controls: { forward: 1 }, speed: DRIVING.topSpeed }), { rolls: 36, locked: false });
+  assert.deepEqual(wheelsWhile({ controls: { forward: -1 }, speed: -0.37 }), { rolls: -27, locked: false });
+  assert.deepEqual(wheelsWhile({ controls: {} }), { rolls: 0, locked: false });
+});
+
+test("Space at speed locks the rear wheels while the truck still rolls", () => {
+  const { rolls, locked } = wheelsWhile({ controls: { handbrake: true }, speed: DRIVING.topSpeed });
+  assert.equal(locked, true);
+  assert.equal(rolls, 36);
+});
+
+test("in the air Space locks nothing, as it brakes nothing", () => {
+  assert.equal(wheelsWhile({ controls: { handbrake: true }, speed: 0.5, isOnGround: false }).locked, false);
+});
+
+test("against a wall or a bank the wheels rest with the truck, W held or not", () => {
+  assert.equal(wheelsWhile({ controls: { forward: 1 }, ticks: 20, held: true }).rolls, 0);
+  assert.equal(wheelsWhile({ controls: { forward: 1 }, ticks: 20, held: true, isOnGround: false, liquid: "minecraft:water" }).rolls, 0);
+});

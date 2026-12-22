@@ -377,6 +377,83 @@ async function handbrake({ dimension, origin, driver, run }) {
   return checks;
 }
 
+// What the client is sent to roll the wheels by (#56): blake:wheel_speed, degrees per tick along the truck's facing (a
+// 12.5 px tire turns once in 4.9 blocks, 73.3 degrees a block; capped at 36), and blake:wheels_locked, the rear wheels held
+// by Space. How the client draws them is Client Input Run wheel_views.
+async function wheel_roll({ dimension, origin, driver, run }) {
+  const checks = [];
+  let truck;
+  // Drive for `ticks` and return, for each, how far the truck moved ahead, the wheel speed and the lock.
+  const watch = async (ticks, controls) => {
+    const seen = [];
+    let last = truck.location.z;
+    await drive(driver, ticks, {
+      forward: 0, ...controls,
+      onTick: () => {
+        const z = truck.location.z;
+        seen.push({ moved: +(z - last).toFixed(3), roll: truck.getProperty("blake:wheel_speed"), locked: truck.getProperty("blake:wheels_locked") });
+        last = z;
+        return false;
+      },
+    });
+    return seen;
+  };
+  const expect = (label, seen, isRight) => {
+    const wrong = seen.findIndex(tick => !isRight(tick));
+    if (wrong >= 0) throw new Error(`${label}: wrong on tick ${wrong} of ${JSON.stringify(seen.map(({ moved, roll, locked }) => [moved, roll, locked]))} [moved, wheel speed, locked]`);
+  };
+  const still = ({ roll }) => roll === 0;
+  const start = async (z, build) => {
+    truck?.remove();
+    await wait(1);
+    park(driver, origin);
+    resetArena(dimension, origin);
+    build?.();
+    truck = spawnTruck(dimension, run, at(origin, 0, z));
+    await wait(10);
+    await board(driver, truck, 0);
+  };
+
+  await start(2);
+  expect("parked", await watch(10), tick => still(tick) && !tick.locked);
+  const slow = (await watch(40, { forward: 0.3 })).slice(-10);
+  expect("W at 0.3 throttle", slow, ({ moved, roll, locked }) => moved > 0.25 && Math.abs(roll - moved * 73.3) <= 2 && !locked);
+  checks.push(`driving at ${slow[9].moved.toFixed(2)} blocks/tick the wheels turn ${slow[9].roll} degrees a tick, free; parked, 0`);
+  const fast = (await watch(30, { forward: 1 })).slice(-5);
+  expect("full W", fast, ({ roll, locked }) => roll === 36 && !locked);
+  const braking = await watch(30, { handbrake: true });
+  // The first tick shows what was set before Space went down.
+  expect("Space at speed", braking.slice(1), ({ moved, roll, locked }) => locked && (moved > 0.05 ? roll > 0 : roll >= 0));
+  if (braking.filter(({ moved }) => moved > 0.05).length < 5) throw new Error("Space stopped the truck within 5 ticks, so the wheels were not seen on the slide");
+  expect("stopped by Space", braking.slice(-5), still);
+  checks.push(`full W: ${fast[4].roll} degrees a tick (the cap); Space at speed locked the rear wheels at once while the front ones slowed from ${braking[1].roll} to 0`);
+
+  await start(2);
+  await watch(20, { forward: 1 });
+  const coasting = await watch(60);
+  expect("coasting", coasting.slice(1), ({ moved, roll, locked }) => !locked && (moved > 0.05 ? roll > 0 : roll >= 0));
+  expect("coasted to a stop", coasting.slice(-5), still);
+  const reversing = (await watch(40, { forward: -1 })).slice(-10);
+  expect("S", reversing, ({ moved, roll, locked }) => moved < -0.3 && Math.abs(roll - moved * 73.3) <= 2 && !locked);
+  checks.push(`coasting they slowed to 0, free; reversing at ${(-reversing[9].moved).toFixed(2)} blocks/tick they turn ${reversing[9].roll} degrees a tick`);
+
+  await start(2, () => fill(dimension, at(origin, -4, 12), at(origin, 4, 12, GROUND_Y + 3), "stone"));
+  const blocked = (await watch(60, { forward: 1 })).slice(-20);
+  expect("W held against a wall", blocked, ({ moved, roll }) => Math.abs(moved) < 0.05 && Math.abs(roll) <= 3);
+  checks.push(`W held against a wall: at most ${Math.max(...blocked.map(({ roll }) => Math.abs(roll)))} degrees a tick`);
+
+  await start(4, () => fill(dimension, at(origin, -8, 6, GROUND_Y - 3), at(origin, 8, 70, GROUND_Y - 1), "water"));
+  await watch(25, { forward: 1 });
+  const afloat = await watch(15, { forward: 1 });
+  if (dimension.getBlock(truck.location)?.typeId !== "minecraft:water") throw new Error("the truck is not afloat");
+  expect("W afloat", afloat, ({ roll, locked }) => roll === 36 && !locked);
+  const drifting = await watch(60);
+  expect("afloat, at rest", drifting.slice(-5), still);
+  checks.push(`afloat: ${afloat[14].roll} degrees a tick under W, 0 at rest`);
+  truck.remove();
+  return checks;
+}
+
 async function crush_stomp({ dimension, origin, driver, run, spawnPlayer }) {
   const checks = [];
   const bystander = spawnPlayer("SimulatedBystander");
@@ -2481,7 +2558,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 }
 
 export const SCENARIOS = {
-  smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
+  smoke, seats, auto_step, steering, handbrake, wheel_roll, crush_stomp, downhill_no_stomp, shock_absorption,
   flotation_water, flotation_lava, trample, spares_projectiles, heavy_collision, demolition, road_surface, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop, exits_after_landing,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, shoreline_uneven_water, shoreline_uneven_lava, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,

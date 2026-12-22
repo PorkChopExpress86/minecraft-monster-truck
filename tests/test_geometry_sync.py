@@ -57,3 +57,20 @@ def test_geometry_matches_config_entity_and_resource_pack():
         assert match, f"{bone} rotation is not a counter-steer ratio: {expr}"
         assert float(match.group(1)) == round(g["REAR_STEER_RATIO"], 4)
     assert round(g["MAX_STEER_DEGREES"] * g["REAR_STEER_RATIO"]) == 18
+
+
+def test_wheel_speed_matches_the_wheels_of_the_model():
+    g = load_geometry()
+    entity = json.loads((REPO_ROOT / "behavior_packs/MonsterTruck_BP/entities/monster_truck.entity.json")
+                        .read_text(encoding="utf-8"))["minecraft:entity"]
+    properties = entity["description"]["properties"]
+    assert properties["blake:wheel_speed"]["range"] == [-g["MAX_WHEEL_SPEED"], g["MAX_WHEEL_SPEED"]]
+    assert properties["blake:wheel_speed"]["client_sync"] and properties["blake:wheels_locked"]["client_sync"]
+
+    # The radius is from a wheel's axle to the outside of its tread, in 16 px to a block.
+    bones = json.loads((REPO_ROOT / "resource_packs/MonsterTruck_RP/models/entity/monster_truck.geo.json")
+                       .read_text(encoding="utf-8"))["minecraft:geometry"][0]["bones"]
+    for name in ("wheel_fl", "wheel_fr", "wheel_rl", "wheel_rr"):
+        wheel = next(bone for bone in bones if bone["name"] == name)
+        radius = max(cube["origin"][1] + cube["size"][1] for cube in wheel["cubes"]) - wheel["pivot"][1]
+        assert g["WHEEL_RADIUS"] == radius / 16, name
