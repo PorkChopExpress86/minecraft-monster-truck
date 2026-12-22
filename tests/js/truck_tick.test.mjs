@@ -64,7 +64,6 @@ test("a drop of 3 or more blocks Crush Stomps mobs beneath and spares players", 
   const bystander = createFakePlayer({ location: { x: 0.5, y: GROUND_Y, z: -2 } });
   world.dimension.entities.push(zombie, bystander);
 
-  // The drop is measured from where the fall began (the tick before the first falling tick).
   dropFrom(world, GROUND_Y + 3);
 
   assert.equal(zombie.damage.length, 1, "Crush Stomp hits the mob once");
@@ -87,6 +86,50 @@ test("drops under 3 blocks land softly without crushing", () => {
 
   assert.equal(zombie.damage.length, 0, "auto-step and curb drops must not crush");
   assert.ok(world.dimension.sounds.some((s) => s.soundId === "random.fizz"), "the landing still vents");
+});
+
+// A truck leaving a ledge as the engine moves it, measured in run 1dfbe880: height lost by the end of each tick.
+const ENGINE_FALL = [0.12, 0.34, 0.68, 1.12, 1.65, 2.28, 3.0, 3.81];
+
+// Let the truck fall `height` blocks from where it stands, accelerating from rest, onto ground below.
+function fallFromRest(world, height) {
+  const top = world.truck.location.y;
+  let prev = top;
+  for (const lost of ENGINE_FALL.filter((lost) => lost < height)) {
+    world.step(() => world.truck.moveTo({ y: top - lost }, { velocity: { y: top - lost - prev }, isOnGround: false }));
+    prev = top - lost;
+  }
+  world.step(() => world.truck.moveTo({ y: top - height }, { velocity: { y: 0 }, isOnGround: true }));
+}
+
+const stomps = (world) => world.dimension.sounds.filter((s) => s.soundId === "random.explode").length;
+
+test("a drop is measured from the ledge, not from where the fall got fast: 3 blocks crush, 2 do not", () => {
+  for (const [height, expected] of [[4, 1], [3, 1], [2, 0]]) {
+    const world = scene({ truckAt: { x: 0.5, y: GROUND_Y + height, z: 0.5 } });
+    world.step();
+    fallFromRest(world, height);
+    assert.equal(stomps(world), expected, `${height}-block drop`);
+  }
+});
+
+test("steps down do not add up to a drop, however short the touch between them", () => {
+  const world = scene({ truckAt: { x: 0.5, y: GROUND_Y + 8, z: 0.5 } });
+  world.step();
+  for (let i = 0; i < 4; i++) fallFromRest(world, 1);
+  for (let i = 0; i < 2; i++) fallFromRest(world, 2);
+  assert.equal(world.truck.location.y, GROUND_Y);
+  assert.equal(stomps(world), 0);
+});
+
+test("a truck thrown upward drops from the top of its flight", () => {
+  const world = scene();
+  world.step();
+  for (const y of [1.5, 2.6, 3.0]) {
+    world.step(() => world.truck.moveTo({ y: GROUND_Y + y }, { velocity: { y: 0.4 }, isOnGround: false }));
+  }
+  fallFromRest(world, 3);
+  assert.equal(stomps(world), 1);
 });
 
 test("landing waits for engine ground contact, then vents and raises dust at all four wheels", () => {

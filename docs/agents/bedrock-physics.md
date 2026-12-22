@@ -59,6 +59,10 @@ Share kept is the next tick's vertical velocity over this tick's, gravity includ
 
 So a single lift out of lava either stalls (peaks +0.66 to +0.78) or launches (+3.26 from a 0.9 lift). Shoreline Step-Up instead sets the vertical velocity every tick until the truck is over the bank (`SHORELINE_LIFT` in `amphibious.js`). Because each tick's move uses the velocity just set, the climb is the same in both liquids: `shoreline_step` measured a bank 2 above the surface climbed 14 ticks after reaching it, peaking +0.08 over the top, in water and in lava.
 
+## Falling: the first ticks are slow
+
+A truck driven off a ledge loses 0.12, 0.22, 0.34, 0.44, 0.53, 0.63, 0.72 and 0.81 blocks in its first eight ticks of fall, and `isOnGround` reads false from the first of them (run 1dfbe880). It passes the 0.25 blocks/tick that marks a fall only on the third tick, 0.34 blocks below the ledge. `landing.js` therefore measures a drop from the height the truck last stood at (`restY`). `isOnGround` read true for at least one tick on every 1-block step and stair block driven down, at half and at full throttle, so steps do not add up to a drop.
+
 ## Liquid motion per tick is noisy
 
 A driven truck's distance per tick in a liquid wobbles even while its commanded speed falls every tick. While coasting in lava, one tick covered 0.14 blocks more than the one before (0.418 then 0.555), with the truck inside the lava block on every tick. Judge acceleration or decay in a liquid on multi-tick means (`liquid_start_*` use 5-tick means).
