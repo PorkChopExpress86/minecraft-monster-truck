@@ -3,7 +3,8 @@
 // Stomp (ADR-0017). truck_tick.js calls stepLanding once per tick with this module's slice of
 // truck state; main.js's entityHurt handler asks absorbsFallDamage. Must not import
 // @minecraft/server, so node can load it.
-import { findDryLanding, isLiquidBlock } from "./amphibious.js";
+import { findDryLanding } from "./amphibious.js";
+import { isLiquidBlock } from "./block_shape.js";
 import { damageEntity, isProtectedTarget } from "./contact.js";
 
 export const PNEUMATIC_VENT_SOUND = "random.fizz";

@@ -1,4 +1,4 @@
-import { isLiquidBlock } from "./amphibious.js";
+import { hitHeight, isLiquidBlock, lookDown, unseenSupport } from "./block_shape.js";
 import { MAX_PITCH_DEGREES, PITCH_AXLE_SPAN, TRUCK_HEIGHT } from "./geometry.js";
 
 /**
@@ -66,11 +66,10 @@ const UNDERWATER_PLANTS = new Set(["minecraft:seagrass", "minecraft:kelp"]);
  */
 function unseenSurface(block, y, truckY) {
   if (isLiquidBlock(block.typeId) || UNDERWATER_PLANTS.has(block.typeId)) return y + 1;
-  // One layer holds nothing up, each further one 1/8 block (run 5ec988bb).
-  if (block.typeId === "minecraft:snow_layer") return y + Number(block.permutation.getState("height") ?? 0) / 8;
-  // The truck stands on scaffolding, but scaffolding beside or above it is not ground.
-  if (block.typeId === "minecraft:scaffolding" && y + 1 <= truckY + 0.01) return y + 1;
-  return undefined;
+  const support = unseenSupport(block);
+  if (support === undefined) return undefined;
+  // Scaffolding beside or above the truck is not ground: it only holds up what stands on top.
+  return block.typeId === "minecraft:scaffolding" && y + support > truckY + 0.01 ? undefined : y + support;
 }
 
 /**
@@ -89,8 +88,7 @@ export function sampleGroundHeight(dimension, x, truckY, z) {
   const lowestY = Math.floor(truckY) - GROUND_SEARCH_DEPTH;
   let hit;
   try {
-    hit = dimension.getBlockFromRay({ x, y: startY, z }, { x: 0, y: -1, z: 0 },
-      { includePassableBlocks: false, maxDistance: startY - lowestY });
+    hit = lookDown(dimension, { x, y: startY, z }, startY - lowestY);
   } catch {}
   // A ray that starts inside a block leaves it by its underside: that ground is higher than the truck is tall.
   if (hit?.face === "Down") return startY;
@@ -103,13 +101,4 @@ export function sampleGroundHeight(dimension, x, truckY, z) {
     }
   } catch {}
   return hit ? hitHeight(hit) : null;
-}
-
-/**
- * The height a downward ray hit a block's top at. The top of a full block reads 0 in faceLocation, not 1.
- * @param {import("./truck_tick.js").WorldRaycastHit} hit
- */
-export function hitHeight(hit) {
-  const top = hit.faceLocation.y;
-  return hit.block.location.y + (top < 0.001 ? 1 : top);
 }

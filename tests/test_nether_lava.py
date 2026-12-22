@@ -43,10 +43,8 @@ def test_safe_dismount_and_liquid_helpers():
 
     script = r'''
 import assert from 'node:assert/strict';
-import {
-  isLiquidBlock,
-  findDryLanding
-} from './behavior_packs/MonsterTruck_BP/scripts/amphibious.js';
+import { findDryLanding } from './behavior_packs/MonsterTruck_BP/scripts/amphibious.js';
+import { isLiquidBlock } from './behavior_packs/MonsterTruck_BP/scripts/block_shape.js';
 
 // Liquid checks
 assert.ok(isLiquidBlock("minecraft:water"));

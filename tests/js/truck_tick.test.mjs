@@ -533,6 +533,7 @@ test("liquid propulsion follows the driver's W input and crosses at overland spe
 // ceiling), so a lift can never finish.
 function shorelineClimb(aboveSurface, {
   verticalRetention = 0.8, ticks = 60, forward = () => 1, deep = false, floatY: floatAt, stuck = false,
+  heightAt = () => aboveSurface, plant, x: truckX = 0.5, yaw = 0, wallFrom,
 } = {}) {
   const driver = createFakePlayer({ id: "driver" });
   const floatY = floatAt ?? (deep ? GROUND_Y - 0.4 : GROUND_Y + 0.6); // inside a water block
@@ -541,8 +542,9 @@ function shorelineClimb(aboveSurface, {
     movement: () => ({ x: 0, y: forward(truck) }),
     handbrake: () => false,
   };
-  const world = scene({ riders: [driver], truckAt: { x: 0.5, y: floatY, z: -19.5 }, isOnGround: false, driverInput });
+  const world = scene({ riders: [driver], truckAt: { x: truckX, y: floatY, z: -19.5 }, isOnGround: false, driverInput });
   truck = world.truck;
+  truck.rotation.y = yaw;
   const stopZ = 2 - 1.125;
   const bottom = deep ? GROUND_Y - 1 : GROUND_Y;
   for (let x = -3; x <= 3; x++) {
@@ -550,7 +552,12 @@ function shorelineClimb(aboveSurface, {
       for (let y = bottom; y <= GROUND_Y; y++) world.dimension.setBlock(x, y, z, "minecraft:water");
     }
     for (let z = 2; z <= 12; z++) {
-      for (let y = bottom; y <= GROUND_Y + aboveSurface; y++) world.dimension.setBlock(x, y, z, "minecraft:dirt");
+      for (let y = bottom; y <= GROUND_Y + heightAt(x); y++) world.dimension.setBlock(x, y, z, "minecraft:dirt");
+      if (plant) world.dimension.setBlock(x, GROUND_Y + 1 + heightAt(x), z, plant);
+    }
+    // A wall 3 above the surface along the truck's side, all the way to the bank.
+    for (let z = -22; wallFrom !== undefined && x >= wallFrom && z <= 1; z++) {
+      for (let y = bottom; y <= GROUND_Y + 3; y++) world.dimension.setBlock(x, y, z, "minecraft:stone");
     }
   }
   const top = GROUND_Y + 1 + aboveSurface;
@@ -605,6 +612,46 @@ test("Shoreline Step-Up climbs flush, 1- and 2-above banks within a second in wa
       assert.ok(peak <= 0.5, `${label}: not launched (peak +${peak.toFixed(2)} over the top)`);
     }
   }
+});
+
+// aboveSurface is the highest part in the truck's way: it is held at the face until it is above that.
+test("on a bank of uneven height the truck climbs to the highest part in its way", () => {
+  for (const verticalRetention of [0.8, 0.1]) {
+    for (const [middle, side] of [[1, 2], [0, 1], [0, 2], [2, 1]]) {
+      for (const sign of [1, -1]) {
+        const highest = Math.max(middle, side);
+        const { climbedAt, contactAt, peak, lifts } = shorelineClimb(highest, {
+          verticalRetention, heightAt: (x) => (x * sign >= 1 ? side : middle),
+        });
+        const label = `${middle} in the middle, ${side} on side ${sign}, retention ${verticalRetention}`;
+        assert.ok(climbedAt !== undefined && climbedAt - (contactAt ?? climbedAt) <= 20, `${label}: contact ${contactAt}, up ${climbedAt}`);
+        assert.ok(peak <= 0.5, `${label}: peak +${peak.toFixed(2)}`);
+        assert.ok(lifts.every(([t]) => t <= climbedAt + 3), `${label}: the lift ends once the truck is over the bank (${lifts.at(-1)[0]} vs ${climbedAt})`);
+      }
+    }
+  }
+});
+
+test("a bank with a part 3 above the surface in the truck's way is not climbed", () => {
+  for (const sign of [1, -1]) {
+    const { climbedAt, lifts } = shorelineClimb(3, { ticks: 50, heightAt: (x) => (x * sign >= 1 ? 3 : 1) });
+    assert.equal(climbedAt, undefined);
+    assert.equal(lifts.length, 0, "no lift against it");
+  }
+});
+
+test("plants on a bank do not add to its height", () => {
+  for (const aboveSurface of [0, 2]) {
+    const { climbedAt, peak } = shorelineClimb(aboveSurface, { plant: "minecraft:short_grass" });
+    assert.ok(climbedAt !== undefined, `bank ${aboveSurface} above the surface with grass on it is climbed`);
+    assert.ok(peak <= 0.5, `peak +${peak.toFixed(2)}`);
+  }
+});
+
+test("a high wall beside the truck does not keep it off the bank ahead, even steering into the wall", () => {
+  // The truck's side is 0.02 from the wall at x 2; turned 20 degrees into it, W still pushes at the bank.
+  const { climbedAt } = shorelineClimb(1, { x: 0.855, yaw: -20, wallFrom: 2, heightAt: (x) => (x >= 2 ? 3 : 1) });
+  assert.ok(climbedAt !== undefined, "climbed");
 });
 
 test("a wall 3 blocks above the liquid surface is not a shoreline", () => {

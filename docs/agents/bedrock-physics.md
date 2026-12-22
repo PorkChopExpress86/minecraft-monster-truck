@@ -74,8 +74,8 @@ So a single lift out of lava either stalls (peaks +0.66 to +0.78) or launches (+
 | Farmland and grass path, soul sand | 0.9375, 0.875 | 0.9375 (soul sand not tried) |
 | Composter, cauldron | 0.125, 0.3125 (the hollow) | 1.0 |
 
-- A full block's top reads `faceLocation.y` 0, not 1 (`hitHeight` in `kinematics.js`).
-- A ray that starts inside a block hits that block, with `face` Down and the underside's height.
+- A full block's top reads `faceLocation.y` 0, not 1 (`hitHeight` in `block_shape.js`).
+- A ray that starts inside a block hits that block, with `face` Down and the underside's height. A face exactly at `maxDistance` is missed: from 0.99 up in a full block, a reach of 0.99 finds nothing and 1 finds the underside (runs 6eb2ad56 and 312c23b8).
 - With passable blocks included, a pressure plate reads 0.0625 and a snow layer 1/8 more than the truck rests at.
 
 ## Falling: the first ticks are slow

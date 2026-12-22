@@ -1,4 +1,4 @@
-import { hitHeight } from "./kinematics.js";
+import { hitHeight, lookDown } from "./block_shape.js";
 
 // Hard material exclusions: demolition must never destroy these materials
 const HARD_EXCLUSIONS = [
@@ -74,8 +74,7 @@ const BLOCK_QUARTERS = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
  */
 function isRoadSurface(dimension, x, y, z, surfaceY) {
   return BLOCK_QUARTERS.every(([dx, dz]) => {
-    const hit = dimension.getBlockFromRay({ x: x + dx, y: y + 0.99, z: z + dz }, { x: 0, y: -1, z: 0 },
-      { includePassableBlocks: true, maxDistance: 1 });
+    const hit = lookDown(dimension, { x: x + dx, y: y + 0.99, z: z + dz }, 1, true);
     return hit?.face === "Up" && hit.block.location.y === y && hitHeight(hit) <= surfaceY + 0.01;
   });
 }
