@@ -5,7 +5,7 @@ Holding Space engages the rear-wheel handbrake, bringing the truck to a rapid st
 ## Sub-features
 
 - `handbrake-stop`: Holding Space locks the rear wheels, stopping a forward-moving truck within 30 ticks without turning, and preventing a parked truck from rolling.
-- `handbrake-drift`: Holding Space while steering at speed swings the rear wheels out into a lateral slide (slip >= 10 degrees); releasing Space restores normal grip (slip <= 3 degrees) within 12 ticks.
+- `handbrake-drift`: Holding Space while steering at speed swings the rear wheels out into a lateral slide (slip >= 10 degrees); releasing Space restores normal grip (slip <= 3 degrees) within 12 ticks, whether or not the driver is still steering.
 - `handbrake-retention`: Holding Space never dismounts the driver or passenger (Jump input permission is disabled for seated riders while reading button state).
 - `suspension-immunity`: Vehicle and seated riders take 100% zero fall damage from any fall height upon landing.
 - `crush-stomp`: Landing from a drop of 3 or more blocks inflicts heavy kinetic impact and radial knockback on hostile mobs beneath, while completely sparing seated players, nearby riders, and tamed companions.
@@ -24,14 +24,14 @@ Preconditions:
 - Docker Desktop is active with Bedrock Dedicated Server image.
 - Dedicated Test World is configured.
 
-- **Handbrake drift verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only handbrake`. The scenario asserts that held Space stops straight travel within 30 ticks, holds parked position against W throttle, produces slip >= 10 degrees during steering, recovers grip <= 3 degrees within 12 ticks of release, and maintains rider retention throughout.
+- **Handbrake drift verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only handbrake`. The scenario asserts that held Space stops straight travel within 30 ticks, holds parked position against W throttle, produces slip >= 10 degrees during steering, recovers grip within 12 ticks of release (<= 3 degrees with the steering released, <= 4 with W and A or D still held), and maintains rider retention throughout.
 - **Pneumatic shock absorption.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only shock_absorption`. The scenario drops the truck 16 blocks, asserting 1000/1000 health on the truck, 20/20 health on the seated driver, and continuous seat attachment.
 - **Two-seat drop verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only two_seat_drop`. The scenario drops a fully loaded truck 8 blocks, asserting driver and passenger remain at 20/20 health and seated. Inside the landing window a passenger who leaves is put back in seat 1 and fall damage to both riders is cancelled; after the window the same exit lets them go and fall damage lands, and later on-foot falls hurt both.
-- **Crush Stomp verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only crush_stomp`. The scenario asserts that a 4-block drop inflicts >= 60 contact damage on a zombie beneath while inflicting 0 damage on the driver, adjacent players, tamed wolves, and parked trucks, and that drops under 3 blocks trigger no crush impact.
+- **Crush Stomp verification.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Scenarios -Only crush_stomp`. The scenario asserts that a 4-block and a 3-block drop each inflict >= 60 contact damage on a zombie beneath while inflicting 0 damage on the driver, adjacent players, tamed wolves, and parked trucks, and that a 2-block drop triggers no crush impact. `-Only downhill_no_stomp` asserts that driving down 1-block steps, and stair blocks at half throttle, crushes nothing.
 - **Client Space retention.** Run `powershell.exe -NoProfile -File .\Test-Addon.ps1 -Mode Client -Only space_keeps_rider -Trace`. The runner asserts that with physical W and Space held simultaneously, the player remains in the Driver Seat across all sampled ticks with near-zero creep.
 
 ## Gotchas
 
 - In vanilla Minecraft Bedrock, Space normally dismounts vehicles; the add-on overrides this by toggling Jump input permission off while seated.
-- Crush Stomp requires a genuine airborne drop of at least 3 blocks; driving over a small 1- or 2-block ledge does not trigger Crush Stomp.
+- Crush Stomp requires a genuine airborne drop of at least 3 blocks; driving over a small 1- or 2-block ledge does not trigger Crush Stomp. Driven fast down a stair flight the truck flies off the top and can land 3 or more blocks lower, which does.
 - Sneak cannot get a rider out mid-air: through a drop and for 8 ticks after landing the add-on puts a rider who leaves back in the seat, still protected (`-Mode Client -Only sneak_during_drop`). After that window Sneak gets them out and fall protection ends with the exit.
