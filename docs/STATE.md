@@ -1,14 +1,14 @@
 ## Goal
 Set up the add-on for Linux development, debug, install, and fully automate in-game testing of the monster truck.
 ## Now
-Installed: v1.0.17 (704b36f) on the local client, 2026-12-22.
+Installed: v1.0.17 (704b36f) on the local client, 2026-12-22. Servers creative, survival still have v1.0.16 (2026-12-04).
 Retro 2 (2026-10-05): .claude/skills/open-items (re-checks STATE notes before reporting), scripts/release.py (rev, install, Installed: line, commit, --push), ./test-addon.sh Client --diag <file>, CODING_STANDARDS 'Tests don't fake what the engine decides', doc test that LINUX_TESTING names every client check.
 Client check sneak_during_drop (2026-10-05): #32's 'Shift during a drop' automated; Client 9/9 run 23025b5a; fails with the drop re-seat disabled (run 109563e1). Fall immunity after the exit stays with Scenario two_seat_drop (the client test world is Creative).
 Automation push (2026-10-06): client checks sneak_stays_seated_over_lava (with a dry-land control, run bd0898ca) and palette_screenshots (16 colors, run 7c7025f5); opt-in Scenario retrieval_full_health (run 40e9ee31, ~133 s, not in the default run per user). #31 draft deferred (user: running too long).
 Retro 3 (2026-10-07): FocusLost names the Claude app as the cause; CODING_STANDARDS positive-control rule; doc test that ACCEPTANCE_COVERAGE names every client check and opt-in scenario; real-client timing in bedrock-physics.md; pytest command in AGENTS.md; .claude/worktrees/ ignored.
-Heavy-mob hold (2026-12-21, branch spec-24-integration, not released): a hit at 0.32 blocks/tick or less on an iron golem or warden holds the truck until it backs off (user: "Hold the truck", ADR-0009). New Scenario heavy_collision. All 27 default scenarios passed after the fix, in runs 7017b6b2, 4041702f, acde191c and cb208c92. No real-client check drives into a heavy mob.
+Heavy-mob hold (2026-12-21, released in 1.0.17): a hit at 0.32 blocks/tick or less on an iron golem or warden holds the truck until it backs off (user: "Hold the truck", ADR-0009). New Scenario heavy_collision. Full All run 005eebfe passed on 1.0.17 (ac9ebde): Static, 27/27 scenarios, 13/13 client checks, Client Smoke Run. The All run before it (0bee5b48) failed only because Minecraft hung on Microsoft sign-in, so the test world never opened. No real-client check drives into a heavy mob.
 ## Next
-1. User verifies 1.0.16 in game (#32): real Left Shift exits (also after a drop, then no fall immunity), nothing flashes on Space, two players.
+1. User verifies 1.0.17 in game (#32): real Left Shift exits (also after a drop, then no fall immunity), nothing flashes on Space, two players.
 2. Manual Proving Ground checks #27/#28/#29/#30; then #31 acceptance evidence; then close parent #24.
 ## Constraints
 - "Keep the version and install with #38" (no rev/install until #38 lands)
