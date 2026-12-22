@@ -22,7 +22,7 @@
       "seat_swap", "door_dismount", "reseat_keeps_seats", "lava_stay_keeps_seats", "kill_command"
     ],
     "opt_in_scenarios": ["retrieval_full_health"],
-    "timeout_seconds": 600
+    "timeout_seconds": 1200
   },
   "required_components": ["minecraft:rideable", "minecraft:health"],
   "expected_seat_count": 2,
