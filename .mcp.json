@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "octocode": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "octocode-mcp@19.1.0"],
+      "env": {
+        "ALLOWED_PATHS": "."
+      }
+    }
+  }
+}
