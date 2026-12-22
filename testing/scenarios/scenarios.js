@@ -380,7 +380,7 @@ async function crush_stomp({ dimension, origin, driver, run, spawnPlayer }) {
   const checks = [];
   const bystander = spawnPlayer("SimulatedBystander");
   await wait(10);
-  for (const height of [4, 2]) {
+  for (const height of [4, 3, 2]) {
     park(driver, origin);
     park(bystander, origin);
     resetArena(dimension, origin);
@@ -448,8 +448,72 @@ async function crush_stomp({ dimension, origin, driver, run, spawnPlayer }) {
       checks.push(`${height}-block drop: a tamed wolf, another player, and a parked truck inside the radius ` +
         `(${bystanders.map(b => b.atLanding.toFixed(2)).join(", ")} blocks at touchdown) were not hit and lost no health`);
     }
+    truck.remove();
   }
   return checks;
+}
+
+// Driving downhill is not a drop (#49). Pigs stand beside the lane, in reach of a Crush Stomp and out of the
+// wheels' way; the same row beside a 4-block ledge shows that a stomp there hits them.
+async function downhill_no_stomp(context) {
+  const checks = [];
+  for (const descent of [
+    { label: "4-block ledge", rise: 4, length: 1, steps: 1, forward: 0.3, stomps: true },
+    { label: "1-block steps 2 apart at half throttle", rise: 1, length: 2, steps: 8, forward: 0.5 },
+    { label: "1-block steps 3 apart at full throttle", rise: 1, length: 3, steps: 8, forward: 1 },
+    { label: "1-block steps 2 apart at full throttle", rise: 1, length: 2, steps: 8, forward: 1 },
+    { label: "stair blocks at half throttle", rise: 1, length: 1, steps: 8, forward: 0.5, stairs: true },
+  ]) {
+    const { hits, airTicks } = await driveDown(context, descent);
+    // Crush Stomp deals contact damage; Tire Trample deals entity-attack damage.
+    const crushed = hits.filter(hit => hit.cause === EntityDamageCause.contact).length;
+    if (descent.stomps && !crushed) throw new Error(`${descent.label}: no Crush Stomp reached the pigs beside the lane, so sparing them proves nothing`);
+    if (!descent.stomps && crushed) throw new Error(`${descent.label}: driving down Crush Stomped ${crushed} of the pigs beside the lane`);
+    checks.push(`${descent.label}: ${crushed ? `Crush Stomp hit ${crushed} of the pigs beside the lane` : "no Crush Stomp"} (${airTicks} ticks off the ground)`);
+  }
+  return checks;
+}
+
+// Drive off a plateau and down `steps` steps, each `rise` high and `run` long, to flat ground, past a row of pigs
+// that stand still 3.2 blocks from the lane's middle. Returns the hits the truck dealt and its ticks off the ground.
+async function driveDown({ dimension, origin, driver, run }, { label, rise, length, steps, forward, stairs = false }) {
+  park(driver, origin);
+  resetArena(dimension, origin);
+  const edge = 20;
+  const heightAt = z => rise * Math.max(0, steps - Math.max(0, Math.floor((z - edge) / length) + 1));
+  fill(dimension, at(origin, -4, -5), at(origin, 4, edge - 1, GROUND_Y + rise * steps - 1), "stone");
+  const bottom = edge + (steps - 1) * length;
+  for (let z = edge; z < bottom; z++) fill(dimension, at(origin, -4, z), at(origin, 4, z, GROUND_Y + heightAt(z) - 1), "stone");
+  if (stairs) {
+    // Stair blocks facing uphill (weirdo_direction 3 rises toward -Z) on every step's edge.
+    for (let i = 0; i < steps; i++) {
+      const z = edge + i * length;
+      fill(dimension, at(origin, -4, z, GROUND_Y + heightAt(z)), at(origin, 4, z, GROUND_Y + heightAt(z)), 'stone_stairs ["weirdo_direction"=3]');
+    }
+  }
+  const pigs = [];
+  for (let z = edge; z <= bottom + 12; z += 2) {
+    const pig = dimension.spawnEntity("minecraft:pig", at(origin, 3.2, z, GROUND_Y + heightAt(z) + (stairs && z < edge + steps ? 1 : 0)));
+    pig.addEffect("slowness", 1200, { amplifier: 255, showParticles: false });
+    pigs.push(pig);
+  }
+  const truck = spawnTruck(dimension, run, at(origin, 0, -3, GROUND_Y + rise * steps));
+  await wait(10);
+  await board(driver, truck, 0);
+  let airTicks = 0;
+  const hits = await recordTruckHits(async () => {
+    await drive(driver, 200, {
+      forward,
+      onTick: () => {
+        if (!truck.isOnGround) airTicks++;
+        return truck.location.z - origin.z > bottom + 14;
+      },
+    });
+  });
+  if (truck.location.z - origin.z < bottom + 10) throw new Error(`${label}: truck stopped at z ${(truck.location.z - origin.z).toFixed(1)}`);
+  truck.remove();
+  for (const pig of pigs) if (pig.isValid) pig.remove();
+  return { hits, airTicks };
 }
 
 async function shock_absorption({ dimension, origin, driver, run }) {
@@ -1784,7 +1848,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 }
 
 export const SCENARIOS = {
-  smoke, seats, auto_step, steering, handbrake, crush_stomp, shock_absorption,
+  smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
   flotation_water, flotation_lava, trample, heavy_collision, demolition, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,

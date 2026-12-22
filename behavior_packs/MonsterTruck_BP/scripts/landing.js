@@ -26,13 +26,16 @@ const CONTACT_DAMAGE = "contact";
 
 /**
  * This module's slice of truck state.
- * isFalling: a drop is in progress. fallStartY: where it began.
+ * isFalling: a drop is in progress. fallStartY: the height it fell from.
+ * restY: the height a drop starting now would be from: where the truck last stood or floated, or the top
+ *   of its flight since.
  * riderRetentionUntil: last tick of the reseat/protection window.
  * protectedRiderIds: riders this truck has put in protectedRiders, in seat order.
  * reseatQueue: riders taken off by a reseat this tick, to put back in seat order next tick.
  * @typedef {{
  *   isFalling: boolean,
  *   fallStartY?: number,
+ *   restY?: number,
  *   riderRetentionUntil?: number,
  *   protectedRiderIds: Set<string>,
  *   reseatQueue: string[],
@@ -41,7 +44,7 @@ const CONTACT_DAMAGE = "contact";
 
 /** @returns {LandingState} */
 export function createLandingState() {
-  return { isFalling: false, fallStartY: undefined, riderRetentionUntil: undefined, protectedRiderIds: new Set(), reseatQueue: [] };
+  return { isFalling: false, fallStartY: undefined, restY: undefined, riderRetentionUntil: undefined, protectedRiderIds: new Set(), reseatQueue: [] };
 }
 
 export function isCrushStompLanding(dropHeight = 0) {
@@ -151,6 +154,17 @@ export function absorbsFallDamage(damageCause, hurtEntity, protectedRiders) {
   const isRider = protectedRiders.has(hurtEntity.id);
   if (!(isTruck || isRider)) return false;
   return damageCause === "fall" || damageCause === "damage.fall";
+}
+
+/**
+ * A fall is only recognised from its third tick, after about 0.3 blocks (run 1dfbe880), so the drop counts
+ * from restY rather than from where the truck was a tick ago.
+ * @param {LandingState} landing
+ * @param {number} previousY the truck's height last tick
+ */
+function beginFall(landing, previousY) {
+  landing.isFalling = true;
+  landing.fallStartY = Math.max(previousY, landing.restY ?? previousY);
 }
 
 function protectRidersForLifecycle(protectedRiders, landing, truckId, riderIds) {
@@ -282,6 +296,7 @@ export function stepLanding(truck, dimension, landing, frame) {
   const perpX = -dirZ;
   const perpZ = dirX;
   const falling = isFalling(dy, verticalVelocity);
+  if (!falling && (truck.isOnGround || inLiquid || dy >= 0)) landing.restY = loc.y;
   // Riders a reseat took off last tick are seated again before anything reads them as gone.
   const riderIds = [...frame.riderIds, ...reseatQueued(getEntity, landing, rideable)];
 
@@ -309,8 +324,7 @@ export function stepLanding(truck, dimension, landing, frame) {
             }
             landing.riderRetentionUntil = tickNumber + RIDER_RETENTION_TICKS;
             if (falling && !landing.isFalling) {
-              landing.isFalling = true;
-              landing.fallStartY = loc.y - dy;
+              beginFall(landing, loc.y - dy);
             }
             reseat(rideable, landing, prevRiderIds, player);
           } else if (inLiquid) {
@@ -348,8 +362,7 @@ export function stepLanding(truck, dimension, landing, frame) {
 
   // Free-fall tracking: remember where the drop began for Crush Stomp
   if (falling && !landing.isFalling) {
-    landing.isFalling = true;
-    landing.fallStartY = loc.y - dy;
+    beginFall(landing, loc.y - dy);
     if (!landing.protectedRiderIds.size) {
       protectRidersForLifecycle(protectedRiders, landing, truck.id, riderIds);
     }
@@ -361,6 +374,7 @@ export function stepLanding(truck, dimension, landing, frame) {
     if (grounded && dy <= 0) {
       const crushes = isCrushStompLanding((landing.fallStartY ?? loc.y) - loc.y);
       landing.isFalling = false;
+      landing.restY = loc.y;
       landing.riderRetentionUntil = tickNumber + RIDER_RETENTION_TICKS;
 
       // Dissipate impact energy with pneumatic venting audio and quad wheel dust particles
