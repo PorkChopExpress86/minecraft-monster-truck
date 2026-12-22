@@ -7,6 +7,7 @@ Client check sneak_during_drop (2026-10-05): #32's 'Shift during a drop' automat
 Automation push (2026-10-06): client checks sneak_stays_seated_over_lava (with a dry-land control, run bd0898ca) and palette_screenshots (16 colors, run 7c7025f5); opt-in Scenario retrieval_full_health (run 40e9ee31, ~133 s, not in the default run per user). #31 draft deferred (user: running too long).
 Retro 3 (2026-10-07): FocusLost names the Claude app as the cause; CODING_STANDARDS positive-control rule; doc test that ACCEPTANCE_COVERAGE names every client check and opt-in scenario; real-client timing in bedrock-physics.md; pytest command in AGENTS.md; .claude/worktrees/ ignored.
 Heavy-mob hold (2026-12-21, released in 1.0.17): a hit at 0.32 blocks/tick or less on an iron golem or warden holds the truck until it backs off (user: "Hold the truck", ADR-0009). New Scenario heavy_collision. Full All run 005eebfe passed on 1.0.17 (ac9ebde): Static, 27/27 scenarios, 13/13 client checks, Client Smoke Run. The All run before it (0bee5b48) failed only because Minecraft hung on Microsoft sign-in, so the test world never opened. No real-client check drives into a heavy mob.
+BDS 1.26.71.1 (2026-12-22): 27/27 scenarios passed with add-on 1.0.17 in runs 08159a04, 67cb0911 and 64d32980 (b6cc2e6); measurements match run 005eebfe on 1.26.52.3. No real-client check has run on 1.26.71.
 ## Next
 1. User verifies 1.0.17 in game (#32): real Left Shift exits (also after a drop, then no fall immunity), nothing flashes on Space, two players.
 2. Manual Proving Ground checks #27/#28/#29/#30; then #31 acceptance evidence; then close parent #24.
@@ -30,6 +31,7 @@ Heavy-mob hold (2026-12-21, released in 1.0.17): a hit at 0.32 blocks/tick or le
 - DECISION: Scenario driver runs inside a Scenario-World-only copy of the add-on BP (entry imports main.js + scenario_driver) on @minecraft/server 2.11.0-beta — simulated players only materialize in the spawning runtime (user approved).
 - DECISION: Linux Client Smoke Run verdict = world loaded with our packs (client stdout) + screenshots; gameplay stage not_verified on Linux; all gameplay pass/fail from BDS Scenario Runs — Android-based client never surfaces script console output (user chose option 1).
 - DECISION: Gameplay is automated via BDS + GameTest SimulatedPlayer; the real client adds a Client Input Run with uinput key presses (ADR-0019 superseded the earlier 'no Wayland input injection').
+- DECISION (user, 2026-12-22): Scenario Runs use BDS 1.26.71.1, the version the creative and survival servers run (VERSION=LATEST, so it moves); the Linux client stays on 1.26.52.3 until it is updated. Replaces the next line for BDS.
 - DECISION: Target Minecraft 1.26.52.3 for both client and BDS — client already downloaded; official BDS 1.26.52.3 Linux zip exists.
 - DECISION: Run BDS via Docker image itzg/minecraft-bedrock-server (user already uses it) — not a native zip.
 - DECISION: Extend scripts/bedrock_test.py with a Linux platform mode + test-addon.sh, same report format — shared stage/report logic.
