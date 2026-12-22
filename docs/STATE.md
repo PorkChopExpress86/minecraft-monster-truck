@@ -62,7 +62,7 @@ Bug batch 1 (2026-12-22, branch fix/batch-1-truck-bugs, in a PR to main, not rel
 - Tests: .venv-testing/bin/python -m pytest -q (venv created from requirements-testing.txt); npm run typecheck; one scenario: ./test-addon.sh Scenarios --only <name>.
 - Docker servers keep add-ons in /data/behavior_packs/<Name>_BP and /data/resource_packs/<Name>_RP, world lists at /data/worlds/<level-name>/world_*_packs.json, texturepack-required=true already.
 - Linux client: `flatpak run --command=mcpelauncher-client io.mrarm.mcpelauncher -dg <data>/versions/1.26.52.3 -m <data>/mods/mcpelauncher-updates/1.26.45.1/x86_64/ -u minecraft://?load=<world folder>` loads the world directly; flatpak run execs into bwrap so Popen.pid is the process-group leader; KWin script closeWindow() exits rc 0; spectacle -b -n -a -e -S captures after KWin activation.
-- Linux content logs: com.mojang/logs/ContentLog<date>.txt (created but stays empty).
+- Linux content logs: com.mojang/logs/ContentLog<date>.txt (written only in 4 KB blocks, so a run's copy has been empty every time and a longer log may be cut off).
 - Dedicated Test World: com.mojang/minecraftWorlds/addon-test-b06f3b8a-1a26-4f26-a3aa-76c2c480ad35 ; options.txt backup in dist/bedrock-tests/setup/.
 - Scenario server: official BDS zip sha256 f6348d84...71c6 cached in dist/bedrock-tests/cache; image itzg/minecraft-bedrock-server@sha256:42004bb6...; needs ONLINE_MODE=false, ALLOW_LIST=false, docker -t (else stdout block-buffered); modules @minecraft/server 2.11.0-beta + @minecraft/server-gametest 1.0.0-beta; spawnSimulatedPlayer(DimensionLocation, name, GameMode) top-level.
 - Desktop: KDE Wayland; spectacle installed; no xdotool/ydotool.
