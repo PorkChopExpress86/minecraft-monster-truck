@@ -7,7 +7,7 @@ Client check sneak_during_drop (2026-10-05): #32's 'Shift during a drop' automat
 Automation push (2026-10-06): client checks sneak_stays_seated_over_lava (with a dry-land control, run bd0898ca) and palette_screenshots (16 colors, run 7c7025f5); opt-in Scenario retrieval_full_health (run 40e9ee31, ~133 s, not in the default run per user). #31 draft deferred (user: running too long).
 Retro 3 (2026-10-07): FocusLost names the Claude app as the cause; CODING_STANDARDS positive-control rule; doc test that ACCEPTANCE_COVERAGE names every client check and opt-in scenario; real-client timing in bedrock-physics.md; pytest command in AGENTS.md; .claude/worktrees/ ignored.
 ## Next
-1. User verifies 1.0.13 in game (#32): real Left Shift exits (also after a drop, then no fall immunity), nothing flashes on Space, two players.
+1. User verifies 1.0.16 in game (#32): real Left Shift exits (also after a drop, then no fall immunity), nothing flashes on Space, two players.
 2. Manual Proving Ground checks #27/#28/#29/#30; then #31 acceptance evidence; then close parent #24.
 ## Constraints
 - "Keep the version and install with #38" (no rev/install until #38 lands)
