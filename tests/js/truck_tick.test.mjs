@@ -350,6 +350,57 @@ test("Sneak over water with no dry land in reach lets the rider swim", () => {
   assert.equal(world.input.protectedRiders.has("rider"), false, "a deliberate exit ends protection");
 });
 
+// Drop a truck and its riders from `height` above a deep pool and let it settle afloat, with the vertical motion measured
+// for an 8-block drop (run bbc0612d: it never reads as on the ground).
+function splash({ height = 8, liquid = "minecraft:water", riders = [createFakePlayer({ id: "driver" })] } = {}) {
+  const world = scene({ riders, isOnGround: false });
+  world.dimension.fillLayer(GROUND_Y - 1, liquid, 0, 0, 12);
+  world.dimension.fillLayer(GROUND_Y - 2, liquid, 0, 0, 12);
+  world.dimension.fillLayer(GROUND_Y - 3, liquid, 0, 0, 12);
+  const fall = (y, vy) => world.step(() => world.truck.moveTo({ y: GROUND_Y + y }, { velocity: { y: vy }, isOnGround: false }));
+  fall(height, 0);
+  for (let y = height - 0.5; y > 0; y -= 1) fall(y, -1);
+  for (const [y, vy] of [[-1, -0.9], [-1.6, -0.5], [-1.9, -0.2], [-1.95, 0]]) fall(y, vy);
+  return { world, riders };
+}
+
+test("a drop into deep water or lava is over once the truck floats: a rider who leaves is not put back", () => {
+  for (const liquid of ["minecraft:water", "minecraft:lava"]) {
+    const { world, riders: [driver] } = splash({ liquid });
+    assert.ok(world.truck.seated.includes(driver));
+    world.dimension.setBlock(3, GROUND_Y - 1, 0, "minecraft:stone"); // dry land in reach
+    world.step(() => world.truck.detach(driver));
+    for (let i = 0; i < 3; i++) world.step();
+    assert.ok(!world.truck.seated.includes(driver), `${liquid}: stays out`);
+    assert.deepEqual(driver.teleports.map((t) => t.location), [{ x: 3.5, y: GROUND_Y, z: 0.5 }], `${liquid}: set down on the dry land`);
+  }
+});
+
+test("while the truck still plunges, a rider who leaves is put back", () => {
+  const driver = createFakePlayer({ id: "driver" });
+  const { world } = splash({ riders: [driver] });
+  world.step(() => {
+    world.truck.moveTo({ y: GROUND_Y - 2.4 }, { velocity: { y: -0.5 }, isOnGround: false });
+    world.truck.detach(driver);
+  });
+  assert.ok(world.truck.seated.includes(driver));
+});
+
+test("climbing ashore after a drop into liquid is no landing, and the riders' fall protection has ended", () => {
+  const { world, riders: [driver] } = splash();
+  const zombie = createFakeEntity({ location: { x: 2, y: GROUND_Y, z: 0.5 } });
+  world.dimension.entities.push(zombie);
+  for (let i = 0; i < 9; i++) world.step(() => world.truck.moveTo({}, { velocity: { y: 0 } }));
+  assert.equal(world.input.protectedRiders.has("driver"), false, "no fall protection while afloat");
+  world.step(() => world.truck.moveTo({ y: GROUND_Y + 0.1 }, { velocity: { y: 0.4 } }));
+  world.step(() => world.truck.moveTo({ y: GROUND_Y }, { velocity: { y: 0 }, isOnGround: true }));
+  world.step();
+  assert.ok(world.truck.seated.includes(driver));
+  assert.equal(zombie.damage.length, 0, "no Crush Stomp");
+  assert.equal(world.dimension.sounds.filter((s) => ["random.explode", "random.fizz"].includes(s.soundId)).length, 0, "no landing sounds");
+  assert.equal(world.dimension.particles.filter((p) => p.effectName === "minecraft:campfire_smoke_particle").length, 0, "no dust");
+});
+
 // Minecraft itself dismounts a rider who presses Space (Jump), which the add-on uses as the handbrake.
 // Unlike Sneak, the Jump button stays readable: pressed the tick before the exit and for several ticks
 // after (Client Input Run, docs/STATE.md). Such an exit is undone, on steady ground too.

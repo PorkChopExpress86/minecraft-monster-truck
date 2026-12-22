@@ -777,6 +777,127 @@ async function lava_stay_keeps_seats({ dimension, origin, driver, run, spawnPlay
   ];
 }
 
+// A truck that drops into water or lava ends the drop once it floats (#50): a rider who leaves is treated as on any
+// floating truck, and climbing ashore is no landing. The pool is 11 blocks deep, so the truck never touches its floor.
+// The exits are engine dismounts (ejectRider) with isSneaking unset, as a real Sneak looks to the add-on; the client
+// side is the Client Input Run check sneak_after_splash.
+async function liquid_drop(context, liquid) {
+  const checks = [];
+  const problems = [];
+  for (const entry of [
+    { label: "off a level shore", bank: 0 },
+    { label: "off a 1-block bank", bank: 1 },
+    { label: "off a 2-block bank", bank: 2 },
+    { label: "dropped from 8 blocks up", up: 8 },
+    { label: "let go partway up a bank 2 above the surface", bank: 0, farBank: 2 },
+  ]) {
+    try {
+      checks.push(...await dropIntoLiquid(context, liquid, entry));
+    } catch (error) {
+      problems.push(`${liquid}, ${entry.label}: ${error.message}`);
+    }
+  }
+  if (problems.length) throw new Error(problems.join(" | "));
+  return checks;
+}
+
+async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { label, bank = 0, up = 0, farBank = 0 }) {
+  const surface = GROUND_Y + 8; // walking level of a shore flush with the liquid
+  const farShore = 35;
+  park(driver, origin);
+  resetArena(dimension, origin);
+  await wait(5);
+  // Clear of the park spot (z -4), where the driver waits.
+  fill(dimension, at(origin, -11, -2), at(origin, 11, 55, surface - 1), "stone");
+  fill(dimension, at(origin, -10, 8, GROUND_Y - 3), at(origin, 10, farShore - 1, surface - 1), liquid);
+  if (bank) fill(dimension, at(origin, -5, -2, surface), at(origin, 5, 7, surface + bank - 1), "stone");
+  if (farBank) fill(dimension, at(origin, -10, farShore, surface), at(origin, 10, farShore + 3, surface + farBank - 1), "stone");
+  const platform = [at(origin, -4, 14, surface + up - 1), at(origin, 4, 24, surface + up - 1)];
+  if (up) fill(dimension, ...platform, "stone");
+  const truck = spawnTruck(dimension, run, at(origin, 0, up ? 19 : 2, surface + Math.max(bank, up)));
+  await wait(10);
+  await board(driver, truck, 0);
+  const rideable = truck.getComponent("minecraft:rideable");
+  const isAboard = () => riders(truck).some(rider => rider?.id === driver.id);
+  const inLiquid = () => dimension.getBlock(truck.location)?.typeId === `minecraft:${liquid}`;
+  const height = () => truck.location.y - surface;
+
+  // Into the liquid, then no input until the truck has settled.
+  let fastest = 0;
+  let deepest = 0;
+  let grounded = 0;
+  const watch = () => {
+    fastest = Math.min(fastest, truck.getVelocity().y);
+    if (inLiquid()) {
+      deepest = Math.min(deepest, height());
+      if (truck.isOnGround) grounded++;
+    }
+  };
+  if (up) fill(dimension, ...platform, "air");
+  else if (farBank) {
+    let lifted = false;
+    await drive(driver, 120, { onTick: () => (lifted = truck.location.z - origin.z > 30 && height() > 1) });
+    if (!lifted) throw new Error(`the truck never rose a block at the far bank: z ${(truck.location.z - origin.z).toFixed(1)}, y ${height().toFixed(2)}`);
+  } else await drive(driver, 60, { forward: 0.6, onTick: () => (watch(), truck.location.z - origin.z > 15) });
+  await drive(driver, 80, { forward: 0, onTick: () => (watch(), false) });
+  if (!inLiquid() || Math.abs(truck.getVelocity().y) > 0.1) throw new Error(`the truck does not float still: y ${height().toFixed(2)}, vy ${truck.getVelocity().y.toFixed(2)}`);
+  const seen = `fastest fall ${(-fastest).toFixed(2)} blocks/tick, deepest ${deepest.toFixed(2)}, afloat at ${height().toFixed(2)}, isOnGround on ${grounded} of the ticks in the ${liquid}`;
+  if (!isAboard()) throw new Error("the driver lost the seat on the way in");
+  if (health(driver) !== PLAYER_MAX_HEALTH) throw new Error(`the drop hurt the driver: health ${health(driver)}`);
+  const problems = [];
+
+  // At a bank land is always in reach; elsewhere there is none until the islet is built.
+  if (!farBank) {
+    if (findDryLanding(dimension, truck.location)) throw new Error("dry land is in reach, so this does not show an exit without any");
+    rideable.ejectRider(driver);
+    await wait(15);
+    if (liquid === "lava" ? !isAboard() : isAboard()) problems.push(`with no land in reach the driver who left is ${isAboard() ? "back in the seat" : "in the lava"}`);
+  }
+  const t = truck.location;
+  const islet = [{ x: t.x + 3, y: surface - 1, z: t.z - 1 }, { x: t.x + 4, y: surface - 1, z: t.z + 1 }];
+  fill(dimension, ...islet, "stone");
+  if (!isAboard()) await board(driver, truck, 0, { x: t.x + 3, y: surface, z: t.z });
+  await wait(20);
+  rideable.ejectRider(driver);
+  await wait(15);
+  const p = driver.location;
+  const stands = p.y > surface - 0.1 && !dimension.getBlock({ x: p.x, y: p.y - 0.5, z: p.z })?.isLiquid;
+  if (isAboard() || !stands) problems.push(`with land in reach the driver who left is ${isAboard() ? "back in the seat" : `at y ${(p.y - surface).toFixed(2)}, not on it`}`);
+  if (health(driver) !== PLAYER_MAX_HEALTH) problems.push(`the exits hurt the driver: health ${health(driver)}`);
+
+  // Ashore over a level bank between two rows of pigs, in reach of a Crush Stomp and out of the wheels' way.
+  if (!farBank) {
+    if (!isAboard()) await board(driver, truck, 0, { x: t.x + 3, y: surface, z: t.z });
+    fill(dimension, ...islet, liquid);
+    const pigs = [];
+    for (let z = farShore; z < farShore + 10; z++) {
+      for (const x of [-3.2, 3.2]) {
+        const pig = dimension.spawnEntity("minecraft:pig", at(origin, x, z, surface));
+        pig.addEffect("slowness", 1200, { amplifier: 255, showParticles: false });
+        pigs.push(pig);
+      }
+    }
+    const hits = await recordTruckHits(() => drive(driver, 100, { onTick: () => truck.location.z - origin.z > farShore + 12 }));
+    if (truck.location.z - origin.z < farShore + 5) throw new Error(`the truck never got ashore: z ${(truck.location.z - origin.z).toFixed(1)}`);
+    // Crush Stomp deals contact damage; Tire Trample deals entity-attack damage.
+    const crushed = hits.filter(hit => hit.cause === EntityDamageCause.contact).length;
+    if (crushed) problems.push(`climbing ashore Crush Stomped ${crushed} pigs`);
+    for (const pig of pigs) if (pig.isValid) pig.remove();
+  }
+  truck.remove();
+  if (problems.length) throw new Error(`${problems.join("; ")} (${seen})`);
+  return [`${liquid}, ${label}: ${farBank ? "" : liquid === "lava" ? "with no land in reach the driver stayed seated, " : "with no land in reach the driver swam, "}` +
+    `with land in reach they stood on it and stayed out, unhurt${farBank ? "" : "; no Crush Stomp ashore"} (${seen})`];
+}
+
+async function liquid_drop_water(context) {
+  return liquid_drop(context, "water");
+}
+
+async function liquid_drop_lava(context) {
+  return liquid_drop(context, "lava");
+}
+
 async function liquid_crossing({ dimension, origin, driver, run }, liquid) {
   // Liquid pool flush with the ground, then a long 1-block-high bank that doubles as the
   // overland reference lane: the truck must cross liquid at full overland cruising speed.
@@ -2305,5 +2426,5 @@ export const SCENARIOS = {
   flotation_water, flotation_lava, trample, spares_projectiles, heavy_collision, demolition, road_surface, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, shoreline_uneven_water, shoreline_uneven_lava, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
-  kill_command,
+  liquid_drop_water, liquid_drop_lava, kill_command,
 };
