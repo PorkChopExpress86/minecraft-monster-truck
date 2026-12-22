@@ -1394,6 +1394,94 @@ async function demolition({ dimension, origin, driver, run }) {
   return checks;
 }
 
+// Wood Demolition clears what stands in front of the truck, not the road under it (#55, ADR-0009). Each lane is a
+// floor the truck spawns on, with rows across it that must break or stay.
+const PLANK_WALL = { block: "oak_planks", tall: 2 };
+const LANES = [
+  {
+    label: "oak slab road", road: "oak_slab", restY: 0.5,
+    rows: [
+      { z: 24, y: 1, ...PLANK_WALL }, { z: 32, y: 1, block: "oak_fence" },
+      { z: 40, y: 0, ...PLANK_WALL }, { z: 48, y: 0, block: "oak_fence" },
+    ],
+  },
+  { label: "closed oak trapdoor road", road: "trapdoor", restY: 0.1825, rows: [] },
+  {
+    label: "carpeted floor", road: "white_carpet", restY: 0.0625,
+    rows: [{ z: 24, y: 0, ...PLANK_WALL }, { z: 32, y: 0, block: "oak_fence" }],
+  },
+  {
+    label: "full-height ground", restY: 0,
+    rows: [{ z: 20, y: 0, block: "oak_slab" }, { z: 30, y: 0, block: "oak_stairs" }, { z: 40, y: 0, block: "oak_fence" }],
+  },
+];
+
+async function road_surface({ dimension, origin, driver, run }) {
+  const checks = [];
+  const wrong = [];
+  const across = [-2, -1, 0, 1, 2];
+  const typeAt = (x, z, y) => dimension.getBlock(at(origin, x, z, GROUND_Y + y)).typeId.replace("minecraft:", "");
+  for (const { label, road, restY, rows } of LANES) {
+    park(driver, origin);
+    resetArena(dimension, origin);
+    const end = 56;
+    if (road) for (const z of [-5, 26]) fill(dimension, at(origin, -3, z), at(origin, 3, Math.min(z + 30, end + 8)), road);
+    for (const { z, y, block, tall = 1 } of rows) {
+      fill(dimension, at(origin, -2, z, GROUND_Y + y), at(origin, 2, z, GROUND_Y + y + tall - 1), block);
+    }
+    const truck = spawnTruck(dimension, run, at(origin, 0, -3, GROUND_Y + restY));
+    await wait(10);
+    if (Math.abs(truck.location.y - GROUND_Y - restY) > 0.01) throw new Error(`${label}: truck rests at ${(truck.location.y - GROUND_Y).toFixed(3)}, not on the surface at ${restY}`);
+    await board(driver, truck, 0, at(origin, -2, -3, GROUND_Y + 1));
+    let last = truck.location;
+    let slowest = Infinity;
+    await drive(driver, 120, {
+      onTick: () => {
+        const moved = horizontal(truck.location, last);
+        last = truck.location;
+        if (last.z - origin.z > 6 && last.z - origin.z < end) slowest = Math.min(slowest, moved);
+        return last.z - origin.z > end;
+      },
+    });
+    if (last.z - origin.z < end) wrong.push(`${label}: truck stopped at z ${(last.z - origin.z).toFixed(1)}`);
+    else if (slowest <= WOOD_MOMENTUM_THRESHOLD) wrong.push(`${label}: slowed to ${slowest.toFixed(2)} blocks/tick, too slow to demolish`);
+    if (road) {
+      const replaced = new Set(rows.filter(row => row.y === 0).map(row => row.z));
+      let kept = 0;
+      let lost = 0;
+      for (let z = -5; z <= end; z++) for (const x of across) if (!replaced.has(z)) typeAt(x, z, 0) === road ? kept++ : lost++;
+      if (lost) wrong.push(`${label}: ${lost} of ${kept + lost} surface blocks destroyed`);
+    }
+    for (const { z, y, block, tall = 1 } of rows) {
+      for (let h = y; h < y + tall; h++) {
+        if (typeAt(0, z, h) !== "air") wrong.push(`${label}: ${block} at z ${z}, layer ${h} still stands in the truck's path (${typeAt(0, z, h)})`);
+      }
+    }
+    checks.push(`${label}: driven at ${slowest.toFixed(2)} blocks/tick or more, ${road ? "surface intact" : "ground intact"}` +
+      `${rows.length ? `, broke ${rows.map(row => `${row.block} in layer ${row.y}`).join(", ")}` : ""}`);
+    truck.remove();
+  }
+
+  // Up a flight of wooden stairs at speed: recorded, not judged.
+  park(driver, origin);
+  resetArena(dimension, origin);
+  for (let i = 0; i < 8; i++) {
+    if (i) fill(dimension, at(origin, -3, 20 + i), at(origin, 3, 20 + i, GROUND_Y + i - 1), "stone");
+    fill(dimension, at(origin, -3, 20 + i, GROUND_Y + i), at(origin, 3, 20 + i, GROUND_Y + i), 'oak_stairs ["weirdo_direction"=2]');
+  }
+  fill(dimension, at(origin, -3, 28), at(origin, 3, 60, GROUND_Y + 7), "stone");
+  const climber = spawnTruck(dimension, run, at(origin, 0, -3));
+  await wait(10);
+  await board(driver, climber, 0);
+  await drive(driver, 100, { onTick: () => climber.location.z - origin.z > 36 });
+  const stairsLeft = [0, 1, 2, 3, 4, 5, 6, 7].map(i => across.filter(x => typeAt(x, 20 + i, i) === "oak_stairs").length);
+  checks.push(`up 8 oak stairs at speed: reached z ${(climber.location.z - origin.z).toFixed(1)}, ` +
+    `${(climber.location.y - GROUND_Y).toFixed(2)} up; stairs left per step, of 5: ${stairsLeft.join(" ")}`);
+  climber.remove();
+  if (wrong.length) throw new Error(`${wrong.join("; ")} | ${checks.join(" | ")}`);
+  return checks;
+}
+
 async function foliage_shearing({ dimension, origin, driver, run }) {
   const truck = spawnTruck(dimension, run, at(origin, 0, 3));
   await wait(10);
@@ -1974,7 +2062,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 
 export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
-  flotation_water, flotation_lava, trample, heavy_collision, demolition, foliage_shearing,
+  flotation_water, flotation_lava, trample, heavy_collision, demolition, road_surface, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
   kill_command,

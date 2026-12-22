@@ -4,11 +4,13 @@
 // behavior_packs/MonsterTruck_BP/scripts/truck_tick.js.
 
 // Block shapes as a downward engine raycast at the block's middle reports them (bedrock-physics.md, "Block shapes",
-// run 7e8b5905): top of the block above its own floor; every other block is full height.
+// run 7e8b5905): top of the block above its own floor; every other block is full height. A function gives the top
+// at a point; a block it is undefined at has nothing for the ray to hit there.
 const TOPS = {
   "minecraft:oak_slab": 0.5, "minecraft:tuff_slab": 0.5, "minecraft:trapdoor": 0.1825,
+  "minecraft:oak_fence": ({ x, z }) => (Math.hypot(x - Math.floor(x) - 0.5, z - Math.floor(z) - 0.5) < 0.18 ? 1 : undefined),
   "minecraft:white_carpet": 0.0625, "minecraft:wooden_pressure_plate": 0.0625, "minecraft:rail": 0.0625,
-  "minecraft:snow_layer": 0.125, "minecraft:poppy": 0.6, "minecraft:torch": 0.6, "minecraft:short_grass": 0.7,
+  "minecraft:oak_stairs": ({ z }) => (z - Math.floor(z) < 0.5 ? 0.5 : 1), "minecraft:snow_layer": 0.125, "minecraft:poppy": 0.6, "minecraft:torch": 0.6, "minecraft:short_grass": 0.7,
 };
 // Blocks the ray passes through unless asked not to, though the truck rests on a carpet and on deep snow.
 const PASSABLE = new Set([
@@ -60,7 +62,9 @@ export function createFakeDimension({ id = "minecraft:overworld" } = {}) {
       for (let y = Math.floor(from.y); y >= from.y - maxDistance; y--) {
         const block = dimension.getBlock({ x: from.x, y, z: from.z });
         if (block.isAir || LIQUIDS.has(block.typeId) || (PASSABLE.has(block.typeId) && !includePassableBlocks)) continue;
-        const top = TOPS[block.typeId] ?? 1;
+        const shape = TOPS[block.typeId];
+        const top = typeof shape === "function" ? shape(from) : shape ?? 1;
+        if (top === undefined) continue;
         if (from.y - y < top) return { block, face: "Down", faceLocation: { x: 0.5, y: 0, z: 0.5 } };
         return { block, face: "Up", faceLocation: { x: 0.5, y: top % 1, z: 0.5 } };
       }

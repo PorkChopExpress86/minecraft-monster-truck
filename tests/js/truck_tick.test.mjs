@@ -1029,6 +1029,33 @@ test("wood demolition needs momentum over 0.25 blocks/tick; foliage shears at an
 
 // getRiders() can hold an empty slot for a rider this script runtime cannot see (a simulated player
 // spawned by another pack). The slot is still a seat: the rider after it is not promoted to driver.
+// A truck at top speed on a floor of `road` blocks at its own layer, with a few blocks set ahead of it (z 2).
+function driveOnRoad(road, restY, ahead = {}) {
+  const world = scene({ truckAt: { x: 0.5, y: restY, z: 0.5 } });
+  world.dimension.fillLayer(GROUND_Y, road);
+  for (const [x, typeId] of Object.entries(ahead)) world.dimension.setBlock(+x, GROUND_Y, 2, typeId);
+  world.step(() => world.truck.moveTo({}, { velocity: { z: 1.1 } }));
+  return { broken: world.dimension.commands.filter((c) => c.startsWith("setblock")).length, world };
+}
+
+test("the slab or trapdoor surface the truck drives on is not in front of it and stays", () => {
+  assert.equal(driveOnRoad("minecraft:oak_slab", GROUND_Y + 0.5).broken, 0, "oak slab road");
+  assert.equal(driveOnRoad("minecraft:trapdoor", GROUND_Y + 0.1825).broken, 0, "closed trapdoor road");
+});
+
+test("wood that rises above the surface breaks, even from the surface's own layer", () => {
+  const onSlabs = driveOnRoad("minecraft:oak_slab", GROUND_Y + 0.5, {
+    "-1": "minecraft:oak_planks", 0: "minecraft:oak_fence", 1: "minecraft:oak_stairs",
+  });
+  for (const x of [-1, 0, 1]) assert.equal(onSlabs.world.dimension.typeAt(x, GROUND_Y, 2), "minecraft:air", `block at x ${x}`);
+  assert.equal(onSlabs.broken, 3);
+  const onCarpet = driveOnRoad("minecraft:white_carpet", GROUND_Y + 0.0625, {
+    "-1": "minecraft:oak_planks", 0: "minecraft:oak_fence", 1: "minecraft:oak_slab",
+  });
+  assert.equal(onCarpet.broken, 3, "on carpet a slab stands in the way too");
+  assert.equal(driveOnRoad("minecraft:air", GROUND_Y, { 0: "minecraft:oak_slab" }).broken, 1, "and on full-height ground");
+});
+
 test("an empty rider slot neither stops the tick nor promotes the passenger to driver", () => {
   const passenger = createFakePlayer({ id: "passenger" });
   const world = scene({ riders: [passenger], driverInput: fixedInput({ forward: 1 }) });

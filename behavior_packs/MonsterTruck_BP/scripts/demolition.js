@@ -1,3 +1,5 @@
+import { hitHeight } from "./kinematics.js";
+
 // Hard material exclusions: demolition must never destroy these materials
 const HARD_EXCLUSIONS = [
   "iron", "stone", "cobblestone", "brick", "granite", "diorite", "andesite",
@@ -60,9 +62,28 @@ export function canDemolishWood(effectiveSpeed) {
   return effectiveSpeed > WOOD_MOMENTUM_THRESHOLD;
 }
 
+// One point in each quarter of a block: stairs are full height in at least one of them.
+const BLOCK_QUARTERS = [[0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75]];
+
+/**
+ * Whether the block at (x, y, z) is no higher than the surface the truck rests on, so part of the road rather
+ * than in front of it: a slab or closed trapdoor under a truck driving on them. The rays start just inside the
+ * top of the block's own space: a fuller block is left by its underside, and a fence, pane or door is missed.
+ * @param {import("./truck_tick.js").WorldDimension} dimension
+ * @param {number} surfaceY the truck's height
+ */
+function isRoadSurface(dimension, x, y, z, surfaceY) {
+  return BLOCK_QUARTERS.every(([dx, dz]) => {
+    const hit = dimension.getBlockFromRay({ x: x + dx, y: y + 0.99, z: z + dz }, { x: 0, y: -1, z: 0 },
+      { includePassableBlocks: true, maxDistance: 1 });
+    return hit?.face === "Up" && hit.block.location.y === y && hitHeight(hit) <= surfaceY + 0.01;
+  });
+}
+
 /**
  * Clear what is in front of the truck this tick: Foliage Shearing (no drops) whenever a driver
- * is seated, Wood Demolition (survival drops) above WOOD_MOMENTUM_THRESHOLD.
+ * is seated, Wood Demolition (survival drops) above WOOD_MOMENTUM_THRESHOLD. The surface the truck rests on
+ * is not in front of it, and neither is the same surface ahead (#55).
  * @param {import("./truck_tick.js").WorldDimension} dimension
  * @param {{
  *   location: import("./truck_tick.js").Vector3,
@@ -87,6 +108,8 @@ export function demolishAhead(dimension, { location: loc, heading, speed, hasDri
   const forwardDistances = [0.0, 0.6, 1.2, 1.8, 2.5];
   const lateralOffsets = [-1.2, -0.6, 0.0, 0.6, 1.2];
   const baseY = Math.floor(loc.y + 0.05);
+  // Resting on a partial block, the truck's lowest layer is the one its road is made of.
+  const onPartialBlocks = loc.y - baseY > 0.01;
 
   for (const fwd of forwardDistances) {
     for (const lat of lateralOffsets) {
@@ -111,6 +134,7 @@ export function demolishAhead(dimension, { location: loc, heading, speed, hasDri
           }
           // Structural wood & glass demolition (drops survival items, plays break sound/particles)
           else if (canWood && h < MAX_WOOD_HEIGHT && isDestructibleWoodOrGlass(typeId)) {
+            if (h === 0 && onPartialBlocks && isRoadSurface(dimension, px, py, pz, loc.y)) continue;
             dimension.runCommand(`setblock ${px} ${py} ${pz} air destroy`);
           }
         } catch {}
