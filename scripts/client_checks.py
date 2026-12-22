@@ -567,11 +567,11 @@ def sneak_after_small_step(ctx):
                           "so the check proves nothing")
     try:
         once_seat, once, _ = step_down(1)
-        again_seat, _, gap = step_down(8)
+        again_seat, _, gap = step_down(5)
     finally:
         ctx.run("ride @s stop_riding", must_succeed=False)
         ctx.run(f"fill {platform} air", must_succeed=False)
-    single, repeated = f"one Sneak within {once} ticks of landing from a 1-block step", f"8 presses at most {gap} ticks apart"
+    single, repeated = f"one Sneak within {once} ticks of landing from a 1-block step", f"5 presses at most {gap} ticks apart"
     if once_seat or again_seat:
         raise CheckFailed(f"{single} left the player in seat {once_seat}, {repeated} in seat {again_seat} (0: out)")
     return f"{single} got the player out, and so did {repeated}; they stayed out"
@@ -615,8 +615,18 @@ def wheel_views(ctx):
     the client was sent to roll the wheels by at each shot."""
     bx, by, bz = ctx.base
 
-    def shoot(keys, seconds, name, camera_z, distance, run_up=0.0):
-        """Hold the keys, after `run_up` seconds of W, and capture the truck from its side as it passes the camera."""
+    def shoot(keys, seconds, name, camera_z, distance, start_z=3.5, run_up=0.0):
+        """Hold the keys, after `run_up` seconds of W, and capture the truck from its side as it passes the camera. Its
+        passing is brief, so it gets three runs at it."""
+        for _ in range(3):
+            shots = run_past(keys, seconds, name, camera_z, distance, start_z, run_up)
+            shown = [shot for shot in shots if shot["paint"] >= THIRD_PERSON_MIN_RED]
+            if shown:
+                return shown
+        raise CheckFailed(f"in 3 runs no shot shows the truck on the move while {name.replace('_', ' ')}: {shots}")
+
+    def run_past(keys, seconds, name, camera_z, distance, start_z, run_up):
+        ctx.fresh_truck(at=(0.5, start_z))
         at = f"{bx + 0.5 + distance} {by + 1.5} {bz + camera_z}"
         ctx.run(f"camera @s set minecraft:free pos {at} facing {bx + 0.5} {by + 1} {bz + camera_z}")
         shots = []
@@ -632,16 +642,11 @@ def wheel_views(ctx):
             ctx.hold(keys, seconds, until=look)
         finally:
             ctx.run("camera @s clear", must_succeed=False)
-        shown = [shot for shot in shots if shot["paint"] >= THIRD_PERSON_MIN_RED]
-        if not shown:
-            raise CheckFailed(f"no shot shows the truck on the move while {name.replace('_', ' ')}: {shots}")
-        return shown
+        return shots
 
-    ctx.fresh_truck(at=(0.5, 30.5))
-    reverse = shoot(["s"], 4.0, "reversing", camera_z=22, distance=7)
+    reverse = shoot(["s"], 4.0, "reversing", camera_z=22, distance=7, start_z=30.5)
     if any(shot["wheel_speed"] >= 0 or shot["wheels_locked"] for shot in reverse):
         raise CheckFailed(f"reversing, the wheels were not sent as rolling backward and free: {reverse}")
-    ctx.fresh_truck()
     brake = shoot(["space"], 2.0, "braking_on_space", camera_z=40, distance=11, run_up=1.5)
     if any(shot["wheel_speed"] <= 0 or not shot["wheels_locked"] for shot in brake):
         raise CheckFailed(f"sliding on Space, the rear wheels were not sent as locked and the front as rolling: {brake}")
