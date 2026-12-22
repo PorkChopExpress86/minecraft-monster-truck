@@ -1,7 +1,7 @@
 import { Difficulty, Direction, EnchantmentType, GameMode, ItemStack, system, world, EntityDamageCause } from "@minecraft/server";
 import { DRIVING, headingVector } from "../driving.js";
 import { findDryLanding } from "../amphibious.js";
-import { HIT_COOLDOWN_TICKS, isInContactPerimeter } from "../contact.js";
+import { calculateTrampleDamage, HEAVY_RAM_SPEED, HIT_COOLDOWN_TICKS, isInContactPerimeter } from "../contact.js";
 import { PITCH_AXLE_SPAN, TRUCK_WIDTH } from "../geometry.js";
 import { DURABILITY, DURABILITY_PROPERTY } from "../durability.js";
 import { CRUSH_STOMP_RADIUS } from "../landing.js";
@@ -1035,6 +1035,179 @@ async function trample({ dimension, origin, driver, run, spawnPlayer }) {
   return checks;
 }
 
+// A fresh truck at truckZ facing +Z with the driver aboard, and a fresh mob at mobAt that keeps still.
+async function truckAndMob({ dimension, origin, driver, run }, typeId, truckZ, mobAt) {
+  park(driver, origin);
+  resetArena(dimension, origin);
+  const truck = spawnTruck(dimension, run, at(origin, 0, truckZ));
+  await wait(10);
+  await board(driver, truck, 0);
+  const mob = dimension.spawnEntity(typeId, at(origin, mobAt.x ?? 0, mobAt.z));
+  // Slowness keeps the mob where it is put; a shove still moves it (as in trample).
+  mob.addEffect("slowness", 400, { amplifier: 255, showParticles: false });
+  // Health enough to stay in the truck's path after the first hit, like the heavy mobs.
+  if (typeId === "minecraft:pig") mob.addEffect("health_boost", 400, { amplifier: 24, showParticles: false });
+  await wait(2);
+  mob.getComponent("minecraft:health").resetToMaxValue();
+  return { truck, mob, mobHealth: () => (mob.isValid ? Math.max(0, health(mob)) : 0) };
+}
+
+// Hold one input for up to maxTicks, or until `after` ticks past the first hit on the mob. Blocks are
+// measured along the way the input drives. What the truck covers once the mob is dead is not counted:
+// nothing is left to stop it.
+async function driveAtMob({ origin, driver }, { truck, mob, mobHealth }, label, { forward, after = Infinity, maxTicks = 200 }) {
+  const way = Math.sign(forward);
+  const start = truck.location;
+  const startHealth = mobHealth();
+  const driverHealth = health(driver);
+  const trace = [];   // [ticks since the hit, truck z, blocks moved, mob z, mob health]
+  let last = start;
+  let approach = 0;   // blocks covered in the last tick before the hit
+  let impact;         // truck and mob z on the tick of the first hit
+  let covered = 0;    // from the hit until the end, or the mob's death
+  const hits = await recordTruckHits(async hits => {
+    await drive(driver, maxTicks, {
+      forward,
+      onTick: () => {
+        const now = truck.location;
+        const step = (now.z - last.z) * way;
+        last = now;
+        const hit = hits.find(h => h.target.id === mob.id);
+        if (!hit) {
+          approach = step;
+          return false;
+        }
+        impact ??= { truckZ: hit.truckAt.z, mobZ: hit.at.z, tick: hit.tick };
+        const since = system.currentTick - impact.tick;
+        if (mobHealth() > 0) covered = (now.z - impact.truckZ) * way;
+        trace.push([since, +(now.z - origin.z).toFixed(2), +step.toFixed(3),
+          mob.isValid ? +(mob.location.z - origin.z).toFixed(2) : null, mobHealth()]);
+        return since >= after;
+      },
+    });
+  });
+  if (riders(truck)[0]?.id !== driver.id) throw new Error(`${label}: the driver lost the seat, so the input was not held`);
+  assertNoDuplicateHits(hits, label);
+  const mobHits = hits.filter(h => h.target.id === mob.id);
+  const steps = trace.filter(([since]) => since >= 1).map(([, , step]) => step);
+  const shoved = trace.find(([since]) => since === 2)?.[3];
+  const result = {
+    label, trace, approach, covered, mobHits, moved: (truck.location.z - start.z) * way, healthLeft: mobHealth(),
+    damage: mobHits[0]?.damage,
+    slowest: Math.min(...steps.slice(0, 6)),
+    // The fastest the truck went once the halt had settled.
+    crept: Math.max(...steps.slice(3).map(Math.abs)),
+    shove: shoved == null ? undefined : (shoved - (impact.mobZ - origin.z)) * way,
+  };
+  result.summary = `${label}: moved ${result.moved.toFixed(2)}` + (impact ? `; hit at ${approach.toFixed(3)} blocks/tick, ` +
+    `slowest of the next 6 ticks ${result.slowest.toFixed(3)}, fastest from the 4th on ${result.crept.toFixed(3)}, ` +
+    `covered ${covered.toFixed(2)} with the mob alive, mob moved ${result.shove?.toFixed(2)} in 2 ticks` : "; no hit") +
+    `, mob health ${startHealth} -> ${result.healthLeft}, hits [tick, damage] ` +
+    `${JSON.stringify(mobHits.map(h => [h.tick - mobHits[0].tick, h.damage]))}, driver lost ${driverHealth - health(driver)}`;
+  return result;
+}
+
+// Heavy collisions (ADR-0009 point 2): an iron golem or a warden halts a low-speed truck and holds it,
+// refusing the gear that hit it, and is shoved and crushed at ramming speed. The input stays held
+// throughout, as a player's key would.
+async function heavy_collision(context) {
+  const { driver } = context;
+  // A warden within reach strikes the driver (16 of 20 health in run 7bc5023a). A dead driver holds no key,
+  // so the driver takes no damage here; the effect goes with the scenario.
+  driver.addEffect("resistance", 6000, { amplifier: 4, showParticles: false });
+  try {
+    return await heavyCollisionCases(context);
+  } finally {
+    driver.removeEffect("resistance");
+  }
+}
+
+async function heavyCollisionCases(context) {
+  const HELD_TICKS = 40;
+  const failures = [];
+  const seen = [];
+  const report = (result, problems) => {
+    seen.push(result.summary);
+    const failed = Object.entries(problems).filter(([, wrong]) => wrong).map(([problem]) => problem);
+    if (failed.length) {
+      failures.push(`${result.label}: ${failed.join("; ")}; [tick, truck z, moved, mob z, mob health] ${JSON.stringify(result.trace)}`);
+    }
+  };
+  const heldProblems = result => ({
+    "not a low-speed hit": !(result.approach > 0.15 && result.approach <= HEAVY_RAM_SPEED),
+    "the mob did not stop the truck on impact": !(result.slowest <= 0.02),
+    "the held truck kept moving": !(result.crept <= 0.02),
+    "the truck kept advancing after the halt": !(result.covered <= 0.1),
+    "the held truck hit the mob again": result.mobHits.length !== 1,
+    "the mob died, so nothing held the truck": result.healthLeft <= 0,
+  });
+  // What only heavy handling does. Ordinary Tire Trample leaves the truck's speed alone, deals 3/4 of the
+  // damage, and threw a warden 2.78 blocks in 2 ticks (run d9b0b7c5, heavy handling off).
+  const ramProblems = result => ({
+    "not a ramming-speed hit": !(result.approach > HEAVY_RAM_SPEED),
+    "the mob stopped a ramming truck": !(result.slowest > 0.2),
+    "ramming a heavy mob cost the truck no speed": !(result.slowest < 0.95 * result.approach),
+    "the mob was not crushed": !(result.damage >= 50 && result.damage > 1.2 * calculateTrampleDamage(result.approach)),
+    // The engine does not move a mob the hit kills outright, so only a survivor shows the shove.
+    "the mob was not shoved ahead of the truck": result.healthLeft > 0 && !(result.shove > 0.5 && result.shove < 2),
+  });
+
+  // Control: an ordinary mob in the same spot at the same speed does not stop the truck.
+  const pig = await truckAndMob(context, "minecraft:pig", -4, { z: 8 });
+  const control = await driveAtMob(context, pig, "pig at input 0.25", { forward: 0.25, after: HELD_TICKS });
+  report(control, {
+    "not a low-speed hit": !(control.approach <= HEAVY_RAM_SPEED),
+    "an ordinary mob slowed the truck": !(control.slowest >= 0.2),
+    "an ordinary mob stopped the truck": !(control.covered >= 8),
+  });
+
+  for (const typeId of ["minecraft:iron_golem", "minecraft:warden"]) {
+    const name = typeId.replace("minecraft:", "");
+    // A light touch on the stick, driven 0.290 blocks/tick, and full input (a keyboard's W) from a
+    // run-up of about a block, which is still under HEAVY_RAM_SPEED at the hit.
+    for (const [forward, mobZ] of [[0.25, 8], [1, 0.4]]) {
+      const scene = await truckAndMob(context, typeId, -4, { z: mobZ });
+      const held = await driveAtMob(context, scene, `${name} at input ${forward}`, { forward, after: HELD_TICKS });
+      report(held, heldProblems(held));
+      if (forward < 1) continue;
+      // Reversing leaves the hold, and the run-up it gives rams the same mob: the hold, not the mob's
+      // body or a lost input, is what stopped the truck.
+      const away = await driveAtMob(context, scene, `${name}: S from the hold`, { forward: -1, maxTicks: 20 });
+      report(away, {
+        "S did not back the truck away": !(away.moved > 3),
+        "backing away hit the mob": away.mobHits.length > 0,
+      });
+      const ram = await driveAtMob(context, scene, `${name}: W after the run-up`, { forward: 1, after: 10 });
+      report(ram, { ...ramProblems(ram), "the hold came back": !(ram.moved > 6) });
+    }
+
+    // From far enough away to reach top speed.
+    const topSpeed = await truckAndMob(context, typeId, -4, { z: 26 });
+    const crush = await driveAtMob(context, topSpeed, `${name} at top speed`, { forward: 1, after: 10 });
+    report(crush, {
+      ...ramProblems(crush),
+      "not a top-speed hit": !(crush.approach > 0.9),
+      "a golem survived a top-speed hit": typeId === "minecraft:iron_golem" && crush.healthLeft > 0,
+      "the warden did not survive, so its shove was not measured": typeId === "minecraft:warden" && crush.healthLeft <= 0,
+    });
+  }
+
+  // Backing into a heavy mob refuses S the same way and leaves W free.
+  const behind = await truckAndMob(context, "minecraft:iron_golem", 10, { z: 5.6 });
+  const backed = await driveAtMob(context, behind, "iron_golem behind, S held", { forward: -1, after: HELD_TICKS });
+  report(backed, heldProblems(backed));
+  const off = await driveAtMob(context, behind, "iron_golem behind, W from the hold", { forward: 1, maxTicks: 20 });
+  report(off, { "W did not drive the truck away": !(off.moved > 5) });
+
+  // A heavy mob beside the truck does not pin it.
+  const beside = await truckAndMob(context, "minecraft:iron_golem", 4, { x: 2.3, z: 4 });
+  const past = await driveAtMob(context, beside, "iron_golem beside, W held", { forward: 1, maxTicks: 20 });
+  report(past, { "a mob beside the truck pinned it": !(past.moved > 5) });
+
+  if (failures.length) throw new Error(`${failures.join(" || ")} || ALL: ${seen.join(" | ")}`);
+  return seen;
+}
+
 async function demolition({ dimension, origin, driver, run }) {
   const checks = [];
   // Parked beside planks: wood survives without momentum.
@@ -1550,7 +1723,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 
 export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, shock_absorption,
-  flotation_water, flotation_lava, trample, demolition, foliage_shearing,
+  flotation_water, flotation_lava, trample, heavy_collision, demolition, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
   kill_command,

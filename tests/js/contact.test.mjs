@@ -4,7 +4,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { isProtectedTarget, stepContact } from "../../behavior_packs/MonsterTruck_BP/scripts/contact.js";
+import { HEAVY_RAM_SPEED, isProtectedTarget, stepContact } from "../../behavior_packs/MonsterTruck_BP/scripts/contact.js";
 import { createFakeDimension, createFakeEntity, createFakeTruck } from "./fake_world.mjs";
 
 const AT = { x: 0.5, y: 61, z: 0.5 };
@@ -17,7 +17,7 @@ function scene(targetType = "minecraft:zombie") {
   dimension.entities.push(truck, target);
   const hitCooldowns = new Map();
   const contact = (speed, { tick = 1000, moltenUntil } = {}) =>
-    stepContact(truck, dimension, { location: AT, heading: { x: 0, z: 1 }, speed, moltenUntil, hitCooldowns, tick });
+    stepContact(truck, dimension, { location: AT, heading: { x: 0, z: 1 }, speed, moltenUntil, hitCooldowns, holds: new Map(), tick });
   return { truck, target, hitCooldowns, contact };
 }
 
@@ -32,9 +32,9 @@ test("a hit the engine rejects with damage options still lands as a plain hit", 
   assert.deepEqual(target.damage, [{ amount: 60, options: undefined }]);
 });
 
-test("a heavy entity hit at 0.32 blocks/tick or less stops the truck dead", () => {
+test("a heavy entity hit at HEAVY_RAM_SPEED or less stops the truck dead", () => {
   const { truck, target, contact } = scene("minecraft:iron_golem");
-  contact(0.2);
+  contact(HEAVY_RAM_SPEED);
   assert.equal(truck.cleared, 1, "the truck's velocity is cleared");
   assert.equal(truck.impulses.length, 1);
   assert.ok(truck.impulses[0].z < 0, "and nudged back off the golem");
@@ -42,9 +42,9 @@ test("a heavy entity hit at 0.32 blocks/tick or less stops the truck dead", () =
   assert.equal(target.damage.length, 1);
 });
 
-test("a heavy entity hit above 0.32 blocks/tick is shoved through with heavy damage", () => {
+test("a heavy entity hit above HEAVY_RAM_SPEED is shoved through with heavy damage", () => {
   const { truck, target, contact } = scene("minecraft:warden");
-  contact(0.4);
+  contact(HEAVY_RAM_SPEED + 0.01);
   assert.equal(truck.cleared, 0);
   assert.ok(target.impulses[0].z > 0, "the target is shoved forward");
   assert.ok(truck.impulses[0].z < 0, "the truck loses some speed");
@@ -90,7 +90,7 @@ test("an entity that throws when read does not spare the entities after it", () 
   Object.defineProperty(broken, "typeId", { get() { throw new Error("entity is no longer valid"); } });
   const dimension = createFakeDimension();
   dimension.entities.push(truck, broken, target);
-  stepContact(truck, dimension, { location: AT, heading: { x: 0, z: 1 }, speed: 0.5, hitCooldowns: new Map(), tick: 1000 });
+  stepContact(truck, dimension, { location: AT, heading: { x: 0, z: 1 }, speed: 0.5, hitCooldowns: new Map(), holds: new Map(), tick: 1000 });
   assert.equal(target.damage.length, 1, "the next entity is still trampled");
 });
 

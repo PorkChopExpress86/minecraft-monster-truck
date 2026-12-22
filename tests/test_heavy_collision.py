@@ -15,6 +15,7 @@ def test_heavy_collision_contracts():
     script = r'''
 import assert from 'node:assert/strict';
 import {
+  HEAVY_RAM_SPEED,
   isHeavyEntity,
   resolveHeavyCollision
 } from './behavior_packs/MonsterTruck_BP/scripts/contact.js';
@@ -27,11 +28,11 @@ assert.ok(!isHeavyEntity({ typeId: "minecraft:skeleton" }));
 assert.ok(!isHeavyEntity({ typeId: "minecraft:pig" }));
 
 // 2. Low-to-medium speed collision (stops truck dead, no target shove)
-const lowSpeedResult = resolveHeavyCollision(0.20, { x: 1, z: 0 });
+const lowSpeedResult = resolveHeavyCollision(HEAVY_RAM_SPEED, { x: 1, z: 0 });
 assert.equal(lowSpeedResult.truckHalted, true, "Low speed collision should halt the truck");
 
 // 3. Top-speed collision (shoves target, applies deceleration penalty, heavy damage)
-const topSpeedResult = resolveHeavyCollision(0.38, { x: 1, z: 0 });
+const topSpeedResult = resolveHeavyCollision(HEAVY_RAM_SPEED + 0.01, { x: 1, z: 0 });
 assert.equal(topSpeedResult.truckHalted, false, "Top speed collision should push through");
 assert.ok(topSpeedResult.damage >= 50, "Top speed ramming should deal heavy damage");
 assert.ok(topSpeedResult.targetImpulse.x > 0, "Target impulse should be in forward direction");

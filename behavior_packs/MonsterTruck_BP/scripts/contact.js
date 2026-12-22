@@ -1,7 +1,8 @@
 // What the truck's tires and bumper do to the entities they touch: Tire Trample, Molten Tire
 // Trample, heavy collisions (ADR-0008), and the per-truck, per-entity hit cooldown.
-// truck_tick.js calls stepContact once per tick; landing.js reuses isProtectedTarget and
-// damageEntity for Crush Stomp. Must not import @minecraft/server, so node can load it.
+// Once per tick truck_tick.js calls refusedGears before driving and stepContact after it;
+// landing.js reuses isProtectedTarget and damageEntity for Crush Stomp. Must not import
+// @minecraft/server, so node can load it.
 
 import { CONTACT_PERIMETER, TRUCK_LENGTH, TRUCK_WIDTH } from "./geometry.js";
 
@@ -15,6 +16,17 @@ export const HIT_COOLDOWN_TICKS = 6;
 // Ticks after leaving lava during which the tires ignite what they trample (10 s).
 export const MOLTEN_TIRE_TICKS = 200;
 const MOLTEN_BURN_SECONDS = 6;
+// Blocks/tick above which the truck rams a heavy mob; at this speed or less the mob halts the truck.
+export const HEAVY_RAM_SPEED = 0.32;
+// Half the width of a warden, the narrowest heavy mob the add-on names: a mob whose center is this far
+// outside the truck's sides still stands in its path; one pressed against its side does not.
+const HEAVY_MOB_HALF_WIDTH = 0.45;
+// Blocks beyond the contact perimeter within which a mob still holds the truck: the halt nudges the truck
+// back (0.10 blocks, run 7bc5023a), and that must not end the hold it starts.
+const HOLD_SLACK = 0.25;
+// Least cosine between the nose (or tail) and the way to the mob for driving that way to run into it:
+// 45 degrees. A truck that slid sideways into a mob is halted, but both gears lead past it.
+const HOLD_ALIGNMENT = Math.SQRT1_2;
 
 /**
  * Damage an entity as the truck, falling back to a plain hit if the engine rejects the options.
@@ -42,6 +54,44 @@ function igniteIfMolten(target, moltenUntil, tick) {
 }
 
 /**
+ * The heavy mobs holding a truck, by entity id: each halted it in a low-speed hit while it was
+ * moving along heading.
+ * @typedef {Map<string, { mob: import("./truck_tick.js").WorldEntity, heading: { x: number, z: number } }>} HeavyHolds
+ */
+
+/**
+ * Which gears would drive the truck into a heavy mob that holds it. Drops the holds of mobs that
+ * died, are gone, or no longer stand in the truck's way.
+ * @param {HeavyHolds} holds
+ * @param {{
+ *   location: import("./truck_tick.js").Vector3,
+ *   dimensionId: string,
+ *   facing: { x: number, z: number },
+ * }} truck facing is the truck's unit nose direction.
+ * @returns {{ forward: boolean, reverse: boolean }}
+ */
+export function refusedGears(holds, { location, dimensionId, facing }) {
+  const refused = { forward: false, reverse: false };
+  for (const [mobId, { mob, heading }] of holds) {
+    let inTheWay = false;
+    // Any read of a mob that is gone throws: then it holds nothing.
+    try {
+      inTheWay = mob.isValid && mob.dimension.id === dimensionId && !isDead(mob) &&
+        isInContactPerimeter(mob.location, location, heading, undefined, undefined, CONTACT_PERIMETER + HOLD_SLACK) &&
+        isInPath(mob.location, location, heading);
+    } catch {}
+    if (!inTheWay) {
+      holds.delete(mobId);
+      continue;
+    }
+    const alignment = heading.x * facing.x + heading.z * facing.z;
+    if (alignment >= HOLD_ALIGNMENT) refused.forward = true;
+    if (alignment <= -HOLD_ALIGNMENT) refused.reverse = true;
+  }
+  return refused;
+}
+
+/**
  * Trample or ram every unprotected entity inside the contact perimeter this tick.
  * @param {import("./truck_tick.js").TruckEntity} truck
  * @param {import("./truck_tick.js").WorldDimension} dimension
@@ -51,16 +101,19 @@ function igniteIfMolten(target, moltenUntil, tick) {
  *   speed: number,
  *   moltenUntil?: number,
  *   hitCooldowns: Map<string, number>,
+ *   holds: HeavyHolds,
  *   tick: number,
  * }} contact heading is the unit direction of travel; speed is blocks/tick; moltenUntil is
  *   the tick Molten Tire Trample ends; hitCooldowns is this truck's own map of entity id -> tick
- *   it last trampled that entity (expired entries are pruned here).
+ *   it last trampled that entity (expired entries are pruned here); holds is this truck's own
+ *   map of the heavy mobs holding it, added to here and read by refusedGears.
+ * @returns {boolean} whether a heavy mob halted the truck this tick.
  */
-export function stepContact(truck, dimension, { location, heading, speed, moltenUntil, hitCooldowns, tick }) {
+export function stepContact(truck, dimension, { location, heading, speed, moltenUntil, hitCooldowns, holds, tick }) {
   for (const [targetId, lastHit] of hitCooldowns) {
     if (tick - lastHit >= HIT_COOLDOWN_TICKS) hitCooldowns.delete(targetId);
   }
-  if (calculateTrampleDamage(speed) <= 0) return;
+  if (calculateTrampleDamage(speed) <= 0) return false;
   let nearbyEntities;
   try {
     nearbyEntities = dimension.getEntities({
@@ -68,9 +121,10 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
       maxDistance: CONTACT_SEARCH_RADIUS,
     });
   } catch {
-    return;
+    return false;
   }
 
+  let halted = false;
   // Each target gets its own try: one that throws (say, it became invalid) spares no others.
   for (const target of nearbyEntities) {
     try {
@@ -79,6 +133,9 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
         continue;
       }
 
+      // A mob that holds the truck took its hit when it halted it.
+      if (holds.has(target.id)) continue;
+
       const lastHit = hitCooldowns.get(target.id) || 0;
       if (tick - lastHit < HIT_COOLDOWN_TICKS) continue;
       hitCooldowns.set(target.id, tick);
@@ -86,10 +143,15 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
       if (isHeavyEntity(target)) {
         const heavyRes = resolveHeavyCollision(speed, heading);
         if (heavyRes.truckHalted) {
-          try {
-            truck.clearVelocity();
-            truck.applyImpulse(heavyRes.truckPenaltyImpulse);
-          } catch {}
+          // Only a living mob in the way stops the truck; one beside or behind it must not pin it.
+          if (!isDead(target) && isInPath(target.location, location, heading)) {
+            halted = true;
+            holds.set(target.id, { mob: target, heading: { ...heading } });
+            try {
+              truck.clearVelocity();
+              truck.applyImpulse(heavyRes.truckPenaltyImpulse);
+            } catch {}
+          }
         } else {
           try {
             target.applyImpulse(heavyRes.targetImpulse);
@@ -115,6 +177,7 @@ export function stepContact(truck, dimension, { location, heading, speed, molten
       }
     } catch {}
   }
+  return halted;
 }
 
 export function calculateTrampleDamage(speed) {
@@ -165,6 +228,22 @@ export function isInContactPerimeter(
   const distanceOutside = Math.hypot(distForward, distLateral);
 
   return distanceOutside <= perimeter;
+}
+
+// Ahead of the truck along its direction of travel and within the width it sweeps. A mob beside the
+// truck, under it, or behind it is not in its path.
+function isInPath(targetLoc, truckLoc, heading) {
+  const dx = targetLoc.x - truckLoc.x;
+  const dz = targetLoc.z - truckLoc.z;
+  const forward = dx * heading.x + dz * heading.z;
+  const lateral = Math.abs(dz * heading.x - dx * heading.z);
+  // The truck's collision box is as long as it is wide.
+  return forward > TRUCK_WIDTH / 2 && lateral < TRUCK_WIDTH / 2 + HEAVY_MOB_HALF_WIDTH;
+}
+
+// A dead mob stays in the world, still valid, for its death animation.
+function isDead(mob) {
+  return mob.getComponent?.("minecraft:health")?.currentValue <= 0;
 }
 
 export function calculateKnockbackImpulse(targetLoc, truckLoc, speed = 0.3) {
@@ -253,8 +332,7 @@ export function resolveHeavyCollision(speed, heading = { x: 1, z: 0 }) {
   const dirX = heading.x / hDist;
   const dirZ = heading.z / hDist;
 
-  // Top speed threshold: > 0.32 blocks/tick
-  if (speed > 0.32) {
+  if (speed > HEAVY_RAM_SPEED) {
     return {
       truckHalted: false,
       damage: Math.max(50, Math.round(speed * 160)),
@@ -263,7 +341,7 @@ export function resolveHeavyCollision(speed, heading = { x: 1, z: 0 }) {
     };
   }
 
-  // Low-to-medium speed: truck halted dead on impact
+  // At or below it: a mob in the truck's way halts it dead
   return {
     truckHalted: true,
     damage: calculateTrampleDamage(speed),

@@ -128,3 +128,15 @@ assert.ok(Math.abs(groundRetention("minecraft:grass_block") - 0.91 * 0.6 * {modi
 assert.ok(groundRetention("minecraft:ice") > groundRetention("minecraft:stone"), "ice is slipperier");
 assert.ok(groundRetention("minecraft:blue_ice") <= 1);
 """)
+
+
+def test_a_refused_gear_stays_at_rest_while_the_other_drives():
+    run_node(PRELUDE + r'''
+const noForward = { refused: { forward: true, reverse: false } };
+const noReverse = { refused: { forward: false, reverse: true } };
+const start = createDrivingState(0);
+assert.equal(drive(start, { forward: 1 }, 40, noForward).state.speed, 0, "W builds no speed while forward is refused");
+assert.equal(drive(start, { forward: -1 }, 40, noForward).state.speed, -DRIVING.reverseTopSpeed, "S still backs away");
+assert.equal(drive(start, { forward: -1 }, 40, noReverse).state.speed, 0, "S builds no speed while reverse is refused");
+assert.equal(drive(start, { forward: 1 }, 40, noReverse).state.speed, DRIVING.topSpeed, "W still drives away");
+''')

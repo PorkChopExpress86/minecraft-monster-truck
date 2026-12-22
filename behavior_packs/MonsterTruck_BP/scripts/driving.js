@@ -67,14 +67,16 @@ export function createDrivingState(yaw = 0) {
  * Advance one tick. input: { forward, strafe } from the movement vector plus handbrake.
  * grounded: wheels on ground or floating (no control while airborne).
  * measuredSpeed: signed distance actually covered along the motion direction last tick.
+ * refused: gears that must not drive the truck this tick; its speed in a refused gear is zero.
  * Returns the next state plus the planar velocity the truck should move with this tick.
  * @param {{ speed: number, yaw: number, steer: number, slip: number, sliding: boolean }} state
  * @param {{ forward?: number, strafe?: number, handbrake?: boolean }} [input]
- * @param {{ grounded?: boolean, measuredSpeed?: number, config?: typeof DRIVING }} [options]
+ * @param {{ grounded?: boolean, measuredSpeed?: number, refused?: { forward: boolean, reverse: boolean }, config?: typeof DRIVING }} [options]
  */
 export function stepDriving(state, { forward = 0, strafe = 0, handbrake = false } = {}, {
   grounded = true,
   measuredSpeed,
+  refused = { forward: false, reverse: false },
   config = DRIVING,
 } = {}) {
   let { speed, yaw, steer, slip, sliding } = state;
@@ -102,6 +104,7 @@ export function stepDriving(state, { forward = 0, strafe = 0, handbrake = false 
     } else {
       speed = approach(speed, 0, config.coastDeceleration);
     }
+    if ((speed > 0 && refused.forward) || (speed < 0 && refused.reverse)) speed = 0;
 
     // Bicycle model: the truck turns only while rolling, in a wider arc at speed. Reversing
     // with the wheels turned swings the nose the other way, as in a real car.

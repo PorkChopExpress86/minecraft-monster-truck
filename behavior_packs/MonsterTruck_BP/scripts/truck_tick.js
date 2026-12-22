@@ -17,7 +17,7 @@ import {
 } from "./amphibious.js";
 import { createDrivingState, groundRetention, headingVector, stepDriving } from "./driving.js";
 import { AXLE_OFFSET } from "./geometry.js";
-import { MOLTEN_TIRE_TICKS, stepContact } from "./contact.js";
+import { MOLTEN_TIRE_TICKS, refusedGears, stepContact } from "./contact.js";
 import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
 
 /**
@@ -81,10 +81,12 @@ import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
  * }} TickInput
  * landing: landing.js's slice (the drop lifecycle).
  * hitCooldowns: entity id -> tick this truck last trampled it (contact.js).
+ * holds: the heavy mobs that halted this truck and still stand in its way (contact.js).
  * jumpHeldAt: rider id -> last tick that rider held Jump (Space) while seated.
  * @typedef {{
  *   landing: import("./landing.js").LandingState,
  *   hitCooldowns: Map<string, number>,
+ *   holds: import("./contact.js").HeavyHolds,
  *   jumpHeldAt: Map<string, number>,
  *   prevX?: number,
  *   prevY?: number,
@@ -113,7 +115,7 @@ export const AIR_DRAG_RETENTION = 0.91;
 
 /** @returns {TruckState} */
 export function createTruckState() {
-  return { landing: createLandingState(), hitCooldowns: new Map(), jumpHeldAt: new Map() };
+  return { landing: createLandingState(), hitCooldowns: new Map(), holds: new Map(), jumpHeldAt: new Map() };
 }
 
 /**
@@ -264,7 +266,12 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
   const drive = stepDriving(state.driving, driverControls, {
     grounded: wheelsDown,
     // Afloat, a bank is climbed by Shoreline Step-Up, so keep pushing rather than stopping.
-    measuredSpeed: wasMoving && !inLiquid ? dx * lastMotion.x + dz * lastMotion.z : undefined
+    measuredSpeed: wasMoving && !inLiquid ? dx * lastMotion.x + dz * lastMotion.z : undefined,
+    refused: refusedGears(state.holds, {
+      location: loc,
+      dimensionId: dimension.id,
+      facing: headingVector(state.driving.yaw)
+    })
   });
   state.driving = drive.state;
   if (wheelsDown && (wasMoving || drive.state.speed !== 0 || driverControls.handbrake)) {
@@ -430,14 +437,17 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
   } catch {}
 
   // Tire Trample, Molten Tire Trample, and heavy collisions with what the truck touches.
-  stepContact(truck, dimension, {
+  const halted = stepContact(truck, dimension, {
     location: loc,
     heading,
     speed: effectiveSpeed,
     moltenUntil: state.moltenUntil,
     hitCooldowns: state.hitCooldowns,
+    holds: state.holds,
     tick: tickNumber
   });
+  // The driving speed goes with the engine's, or the next tick would push the truck on into the mob.
+  if (halted) state.driving = { ...state.driving, speed: 0 };
 
   // Foliage Shearing at any speed with a driver; Wood Demolition needs momentum.
   demolishAhead(dimension, {

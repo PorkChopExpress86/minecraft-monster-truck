@@ -698,6 +698,200 @@ test("a heavy collision that halts the truck leaves the next tick's measured mot
   assert.equal(zombie.damage[0].amount, 60, "trample speed is the true 0.5 blocks/tick moved (0.5 * 120)");
 });
 
+// A driven truck on stone whose motion follows its velocity, as the engine moves it: drag, then the move
+// (docs/agents/bedrock-physics.md, "Drag applies before the move"). It models no collision between the
+// truck and a mob; the heavy_collision scenario covers that. The keys can change between ticks.
+function drivenAt(typeId, mobAt, forward, { yaw = 0 } = {}) {
+  const keys = { forward };
+  const world = scene({
+    riders: [createFakePlayer({ id: "driver" })],
+    driverInput: { movement: () => ({ x: 0, y: keys.forward }), handbrake: () => false },
+  });
+  const { truck } = world;
+  truck.rotation.y = yaw;
+  world.dimension.fillLayer(GROUND_Y - 1, "minecraft:stone", 0, 0, 40);
+  const applyImpulse = truck.applyImpulse;
+  truck.applyImpulse = (impulse) => {
+    applyImpulse(impulse);
+    truck.velocity = { x: truck.velocity.x + impulse.x, y: 0, z: truck.velocity.z + impulse.z };
+  };
+  truck.clearVelocity = () => {
+    truck.cleared += 1;
+    truck.velocity = { x: 0, y: 0, z: 0 };
+  };
+  const mob = createFakeEntity({ typeId, location: { x: 0.5, y: GROUND_Y, z: 0.5, ...mobAt } });
+  world.dimension.entities.push(mob);
+  const drag = groundRetention("minecraft:stone");
+  const run = (ticks, until = () => false) => {
+    for (let i = 0; i < ticks && !until(); i++) {
+      world.step(() => {
+        const velocity = { x: truck.velocity.x * drag, z: truck.velocity.z * drag };
+        truck.moveTo({ x: truck.location.x + velocity.x, z: truck.location.z + velocity.z }, { velocity });
+      });
+    }
+  };
+  // Drive until the truck hits the mob, then two ticks for the halt to settle.
+  const driveIntoMob = () => {
+    run(60, () => mob.damage.length > 0);
+    assert.equal(mob.damage.length, 1, "the truck reached the mob");
+    run(2);
+  };
+  return { ...world, truck, mob, keys, run, driveIntoMob };
+}
+
+test("W held against a heavy mob after a low-speed hit: the truck stays put, builds no speed, and does not hit again", () => {
+  for (const typeId of ["minecraft:iron_golem", "minecraft:warden"]) {
+    for (const forward of [0.25, 1]) {
+      const world = drivenAt(typeId, { z: 4.5 }, forward);
+      world.driveIntoMob();
+      const stoppedAt = world.truck.location.z;
+      let fastest = 0;
+      for (let i = 0; i < 60; i++) {
+        world.run(1);
+        fastest = Math.max(fastest, Math.abs(world.state.driving.speed));
+      }
+      const label = `${typeId}, input ${forward}`;
+      assert.ok(Math.abs(world.truck.location.z - stoppedAt) < 0.1,
+        `${label}: crept ${(world.truck.location.z - stoppedAt).toFixed(2)} blocks in 60 ticks`);
+      assert.equal(fastest, 0, `${label}: throttle built up behind the hold`);
+      assert.equal(world.mob.damage.length, 1, `${label}: one hit only`);
+    }
+  }
+});
+
+test("from the hold S backs the truck away unhurt by the mob, and the run-up then rams it", () => {
+  const world = drivenAt("minecraft:warden", { z: 4.5 }, 1);
+  world.driveIntoMob();
+  const held = world.truck.location.z;
+  world.keys.forward = -1;
+  world.run(20);
+  assert.ok(held - world.truck.location.z > 3, `S moved the truck back ${(held - world.truck.location.z).toFixed(2)} blocks`);
+  assert.equal(world.mob.damage.length, 1, "backing away does not hit the mob again");
+
+  world.keys.forward = 1;
+  world.run(60, () => world.mob.damage.length > 1);
+  assert.ok(world.mob.damage[1]?.amount >= 50, "the run-up rams the mob");
+  const rammedAt = world.truck.location.z;
+  world.run(20);
+  assert.ok(world.truck.location.z - rammedAt > 5, "a ramming truck is not held");
+});
+
+// Every way the mob stops being in the truck's way, applied to a truck held with W down.
+const RELEASES = {
+  "dies (its body stays for the death animation)": (mob) => {
+    mob.getComponent = (id) => (id === "minecraft:health" ? { currentValue: 0 } : undefined);
+  },
+  "is removed": (mob, world) => {
+    world.dimension.entities.splice(world.dimension.entities.indexOf(mob), 1);
+    mob.isValid = false;
+    for (const property of ["location", "dimension", "typeId"]) {
+      Object.defineProperty(mob, property, { get() { throw new Error("entity is invalid"); } });
+    }
+  },
+  "goes stale while it still reads valid": (mob) => {
+    Object.defineProperty(mob, "location", { get() { throw new Error("entity is invalid"); } });
+  },
+  "steps aside": (mob, world) => {
+    mob.location.x = world.truck.location.x + 2;
+  },
+  "walks off ahead": (mob) => {
+    mob.location.z += 10;
+  },
+  "leaves for another dimension": (mob, world) => {
+    world.dimension.entities.splice(world.dimension.entities.indexOf(mob), 1);
+    mob.dimension = { id: "minecraft:nether" };
+  },
+};
+for (const [how, release] of Object.entries(RELEASES)) {
+  test(`the hold ends when the mob ${how}`, () => {
+    const world = drivenAt("minecraft:iron_golem", { z: 4.5 }, 1);
+    world.driveIntoMob();
+    world.run(10);
+    const held = world.truck.location.z;
+    release(world.mob, world);
+    world.run(12);
+    assert.ok(world.truck.location.z - held > 1, `W moved the truck ${(world.truck.location.z - held).toFixed(2)} blocks`);
+  });
+}
+
+test("the hold ends when the truck is moved clear of the mob", () => {
+  const world = drivenAt("minecraft:iron_golem", { z: 4.5 }, 1);
+  world.driveIntoMob();
+  world.truck.moveTo({ x: world.truck.location.x + 6 });
+  const held = world.truck.location.z;
+  world.run(12);
+  assert.ok(world.truck.location.z - held > 1, `W moved the truck ${(world.truck.location.z - held).toFixed(2)} blocks`);
+});
+
+test("the halt takes the truck's driving speed with it, on the tick of the hit", () => {
+  const world = drivenAt("minecraft:iron_golem", { z: 4.5 }, 1);
+  world.run(60, () => world.mob.damage.length > 0);
+  assert.equal(world.truck.cleared, 1, "halted");
+  assert.equal(world.state.driving.speed, 0);
+});
+
+test("S backs away from a mob that closed in on the held truck, without a halt or a second hit", () => {
+  const world = drivenAt("minecraft:iron_golem", { z: 4.5 }, 1);
+  world.driveIntoMob();
+  world.mob.location.z = world.truck.location.z + 2;
+  const held = world.truck.location.z;
+  world.keys.forward = -1;
+  world.run(20);
+  assert.ok(held - world.truck.location.z > 3, `S moved the truck back ${(held - world.truck.location.z).toFixed(2)} blocks`);
+  assert.equal(world.mob.damage.length, 1, "no second hit");
+  assert.equal(world.truck.cleared, 1, "no second halt");
+});
+
+test("a heavy mob beside or behind the truck neither halts nor holds it", () => {
+  for (const [where, mobAt] of Object.entries({ beside: { x: 2.3 }, "beside the hood": { x: 2.3, z: 1.8 }, behind: { z: -2 } })) {
+    const world = drivenAt("minecraft:iron_golem", mobAt, 1);
+    world.run(12);
+    assert.equal(world.truck.cleared, 0, `${where}: halted`);
+    assert.ok(world.truck.location.z - 0.5 > 2, `${where}: W moved the truck ${(world.truck.location.z - 0.5).toFixed(2)} blocks`);
+  }
+});
+
+test("backing into a heavy mob holds reverse and leaves W free, whichever way the truck faces", () => {
+  for (const [yaw, mobAt, axis, nose] of [[0, { z: -3.5 }, "z", 1], [90, { x: 4.5 }, "x", -1]]) {
+    const world = drivenAt("minecraft:warden", mobAt, -1, { yaw });
+    world.driveIntoMob();
+    const held = world.truck.location[axis];
+    world.run(40);
+    assert.ok(Math.abs(world.truck.location[axis] - held) < 0.1, `yaw ${yaw}: S is refused`);
+    assert.equal(world.state.driving.speed, 0);
+    assert.equal(world.mob.damage.length, 1, `yaw ${yaw}: one hit only`);
+    world.keys.forward = 1;
+    world.run(12);
+    assert.ok((world.truck.location[axis] - held) * nose > 1, `yaw ${yaw}: W drives away`);
+  }
+});
+
+test("a truck knocked sideways into a heavy mob still drives off along its own heading", () => {
+  for (const forward of [1, -1]) {
+    const world = drivenAt("minecraft:iron_golem", { x: 3.6 }, 0);
+    world.truck.velocity = { x: 0.4, y: 0, z: 0 };
+    world.driveIntoMob();
+    world.keys.forward = forward;
+    world.run(12);
+    assert.ok((world.truck.location.z - 0.5) * forward > 1, `input ${forward} moved the truck ${(world.truck.location.z - 0.5).toFixed(2)}`);
+  }
+});
+
+test("a truck held by two heavy mobs stays held until both are out of the way", () => {
+  const world = drivenAt("minecraft:iron_golem", { x: -0.3, z: 4.5 }, 1);
+  const second = createFakeEntity({ typeId: "minecraft:warden", location: { x: 1.3, y: GROUND_Y, z: 4.5 } });
+  world.dimension.entities.push(second);
+  world.driveIntoMob();
+  world.mob.location.x += 20;
+  const held = world.truck.location.z;
+  world.run(12);
+  assert.ok(Math.abs(world.truck.location.z - held) < 0.1, "the second mob still holds the truck");
+  assert.equal(second.damage.length, 1);
+  second.location.x += 20;
+  world.run(12);
+  assert.ok(world.truck.location.z - held > 1, "free once both are gone");
+});
+
 test("lava shields riders from burning and ignites mobs trampled after leaving it", () => {
   const driver = createFakePlayer({ id: "driver" });
   const world = scene({ riders: [driver], isOnGround: false });
