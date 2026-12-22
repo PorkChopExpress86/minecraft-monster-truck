@@ -75,12 +75,12 @@ def test_prepared_scenario_world_runs_the_driver_inside_a_test_copy_of_the_addon
     world = data / "worlds" / scenarios.LEVEL
     level = nbtlib.File.parse(io.BytesIO((world / "level.dat").read_bytes()[8:]), byteorder="little")
     assert level["experiments"]["gametest"] == 1
-    assert (data / "bedrock_server-1.26.52.3").is_file()
+    assert (data / "bedrock_server-1.26.71.1").is_file()
     pack = world / "behavior_packs/MonsterTruck_BP"
     manifest = json.loads((pack / "manifest.json").read_text())
     modules = {d.get("module_name"): d.get("version") for d in manifest["dependencies"]}
     assert modules["@minecraft/server-gametest"] == "1.0.0-beta"
-    assert modules["@minecraft/server"] == "2.11.0-beta"
+    assert modules["@minecraft/server"] == "2.13.0-beta"
     assert manifest["modules"][-1]["entry"] == "scripts/scenario_entry.js"
     entry = (pack / "scripts/scenario_entry.js").read_text()
     assert 'import "./main.js"' in entry and 'import "./scenario_driver/main.js"' in entry
