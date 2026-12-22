@@ -16,7 +16,7 @@
     "gametest_api_version": "1.0.0-beta",
     "scenarios": [
       "smoke", "seats", "auto_step", "steering", "handbrake", "crush_stomp", "downhill_no_stomp", "shock_absorption",
-      "flotation_water", "flotation_lava", "trample", "heavy_collision", "demolition", "foliage_shearing",
+      "flotation_water", "flotation_lava", "trample", "heavy_collision", "demolition", "road_surface", "foliage_shearing",
       "dye_repaint", "retrieval", "incline_pitch", "level_on_flat", "spawn_sources",
       "two_seat_drop", "liquid_start_water", "liquid_start_lava", "shoreline_wall", "shoreline_step",
       "seat_swap", "door_dismount", "reseat_keeps_seats", "lava_stay_keeps_seats", "kill_command"
