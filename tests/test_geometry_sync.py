@@ -38,6 +38,7 @@ def test_geometry_matches_config_entity_and_resource_pack():
     # Body width: config, collision box, and the trample footprint agree.
     assert g["TRUCK_WIDTH"] == config["vehicle"]["collision_width_blocks"]
     assert g["TRUCK_WIDTH"] == components["minecraft:collision_box"]["width"]
+    assert g["TRUCK_HEIGHT"] == components["minecraft:collision_box"]["height"]
 
     # Ground friction the driving model divides by is the entity's own modifier.
     assert g["FRICTION_MODIFIER"] == config["vehicle"]["friction_modifier"]

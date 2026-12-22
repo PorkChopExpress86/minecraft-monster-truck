@@ -57,10 +57,18 @@ import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
  *   setProperty(identifier: string, value: boolean | number | string): void,
  *   getComponent(componentId: "minecraft:rideable"): Rideable | undefined,
  * }} TruckEntity
- * @typedef {{ typeId: string, isAir: boolean, setType(blockType: string): void }} WorldBlock
+ * @typedef {{
+ *   typeId: string,
+ *   isAir: boolean,
+ *   location: Vector3,
+ *   permutation: { getState(stateName: string): boolean | number | string | undefined },
+ *   setType(blockType: string): void,
+ * }} WorldBlock
+ * @typedef {{ block: WorldBlock, face: string, faceLocation: Vector3 }} WorldRaycastHit
  * @typedef {{
  *   id: string,
  *   getBlock(location: Vector3): WorldBlock | undefined,
+ *   getBlockFromRay(location: Vector3, direction: Vector3, options?: { includePassableBlocks?: boolean, maxDistance?: number }): WorldRaycastHit | undefined,
  *   getEntities(options?: { type?: string, location?: Vector3, maxDistance?: number }): WorldEntity[],
  *   spawnParticle(effectName: string, location: Vector3): void,
  *   playSound(soundId: string, location: Vector3, soundOptions?: { volume?: number, pitch?: number }): void,

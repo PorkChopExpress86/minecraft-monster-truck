@@ -3,18 +3,33 @@
 // each tick (the engine's physics is not simulated). Shapes follow the typedefs in
 // behavior_packs/MonsterTruck_BP/scripts/truck_tick.js.
 
+// Block shapes as a downward engine raycast at the block's middle reports them (bedrock-physics.md, "Block shapes",
+// run 7e8b5905): top of the block above its own floor; every other block is full height.
+const TOPS = {
+  "minecraft:oak_slab": 0.5, "minecraft:tuff_slab": 0.5, "minecraft:trapdoor": 0.1825,
+  "minecraft:white_carpet": 0.0625, "minecraft:wooden_pressure_plate": 0.0625, "minecraft:rail": 0.0625,
+  "minecraft:snow_layer": 0.125, "minecraft:poppy": 0.6, "minecraft:torch": 0.6, "minecraft:short_grass": 0.7,
+};
+// Blocks the ray passes through unless asked not to, though the truck rests on a carpet and on deep snow.
+const PASSABLE = new Set([
+  "white_carpet", "wooden_pressure_plate", "rail", "snow_layer", "poppy", "torch", "short_grass", "scaffolding",
+].map((id) => "minecraft:" + id));
+const LIQUIDS = new Set(["water", "flowing_water", "lava", "flowing_lava"].map((id) => "minecraft:" + id));
+
 const key = (x, y, z) => `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
 
 export function createFakeDimension({ id = "minecraft:overworld" } = {}) {
   const blocks = new Map();
+  const states = new Map();
   const dimension = {
     id,
     entities: [],
     particles: [],
     sounds: [],
     commands: [],
-    setBlock(x, y, z, typeId) {
+    setBlock(x, y, z, typeId, blockStates = {}) {
       blocks.set(key(x, y, z), typeId);
+      states.set(key(x, y, z), blockStates);
     },
     typeAt(x, y, z) {
       return blocks.get(key(x, y, z)) ?? "minecraft:air";
@@ -31,10 +46,25 @@ export function createFakeDimension({ id = "minecraft:overworld" } = {}) {
       return {
         typeId,
         isAir: typeId === "minecraft:air",
+        location: { x: Math.floor(location.x), y: Math.floor(location.y), z: Math.floor(location.z) },
+        permutation: { getState: (name) => states.get(k)?.[name] },
         setType(type) {
           blocks.set(k, type);
         },
       };
+    },
+    // Straight down only. As in the engine, a full block's top reads faceLocation.y 0, a ray that starts inside a
+    // block reports the face it leaves by, and liquids are never hit.
+    getBlockFromRay(from, direction, { includePassableBlocks = true, maxDistance = 64 } = {}) {
+      if (direction.x || direction.z || direction.y !== -1) throw new Error("the fake ray only looks down");
+      for (let y = Math.floor(from.y); y >= from.y - maxDistance; y--) {
+        const block = dimension.getBlock({ x: from.x, y, z: from.z });
+        if (block.isAir || LIQUIDS.has(block.typeId) || (PASSABLE.has(block.typeId) && !includePassableBlocks)) continue;
+        const top = TOPS[block.typeId] ?? 1;
+        if (from.y - y < top) return { block, face: "Down", faceLocation: { x: 0.5, y: 0, z: 0.5 } };
+        return { block, face: "Up", faceLocation: { x: 0.5, y: top % 1, z: 0.5 } };
+      }
+      return undefined;
     },
     getEntities(options = {}) {
       return dimension.entities.filter((entity) => {

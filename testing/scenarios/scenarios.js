@@ -1867,6 +1867,85 @@ async function incline_pitch({ dimension, origin, driver, run }) {
   return checks;
 }
 
+// On flat ground the truck sits level whatever its wheels touch (#53). What the truck passes through does not tilt
+// it; a thin or half block under one axle tilts it no more than its real height does.
+const atMost = (height) => Math.round(degrees(Math.atan(height / PITCH_AXLE_SPAN)));
+const LOW_BLOCKS = [
+  { block: "short_grass", limit: 0 },
+  { block: "poppy", limit: 0 },
+  { block: "torch", limit: 0 },
+  { block: "rail", limit: 0 },
+  { block: "white_carpet", limit: atMost(1 / 16) },
+  { block: "snow_layer", limit: atMost(1 / 8) },
+  { block: 'snow_layer ["height"=4]', limit: atMost(4 / 8), least: 1 },
+  { block: "tuff_slab", limit: atMost(1 / 2), least: 1 },
+];
+
+async function level_on_flat({ dimension, origin, driver, run }) {
+  const checks = [];
+  const wrong = [];
+  const judge = (label, { block, limit, least = 0 }, pitch) => {
+    if (Math.abs(pitch) > limit || Math.abs(pitch) < least) wrong.push(`${block} ${label}: ${pitch} degrees (${least} to ${limit})`);
+  };
+  // Parked with a row of each block under the front axle alone: every truck without a driver at once, then one
+  // at a time with a driver.
+  const spot = i => at(origin, 0, 2 + i * 6);
+  for (const [i, { block }] of LOW_BLOCKS.entries()) fill(dimension, at(origin, -3, 3 + i * 6), at(origin, 3, 3 + i * 6), block);
+  const trucks = LOW_BLOCKS.map((_, i) => spawnTruck(dimension, run, spot(i)));
+  await wait(40);
+  const parked = [];
+  for (const [i, low] of LOW_BLOCKS.entries()) {
+    parked.push(trucks[i].getProperty("blake:pitch_angle"));
+    judge("under the front axle, no driver", low, parked[i]);
+  }
+  const driven = [];
+  for (const [i, low] of LOW_BLOCKS.entries()) {
+    await board(driver, trucks[i], 0);
+    await wait(12);
+    driven.push(trucks[i].getProperty("blake:pitch_angle"));
+    judge("under the front axle, with a driver", low, driven[i]);
+    if (dimension.getBlock(at(origin, 0, 3 + i * 6)).isAir) wrong.push(`${low.block} was cleared, so it was not under the axle`);
+    trucks[i].remove();
+    await wait(2);
+  }
+  checks.push(`parked with one axle on it, without / with a driver: ${LOW_BLOCKS.map((low, i) => `${low.block} ${parked[i]} / ${driven[i]}`).join(", ")} degrees`);
+
+  // Drive across a level field with rows of them, slowly and at full throttle, then through a passage
+  // 2 blocks high. The truck body is 1.95 tall, so the ceiling is just above it.
+  const cross = async (label, forward, limit, build) => {
+    park(driver, origin);
+    resetArena(dimension, origin);
+    build();
+    const truck = spawnTruck(dimension, run, at(origin, 0, -3));
+    await wait(10);
+    await board(driver, truck, 0);
+    const seen = [];
+    await drive(driver, 160, {
+      forward,
+      onTick: () => {
+        const pitch = truck.getProperty("blake:pitch_angle");
+        if (pitch) seen.push(`${pitch} at z ${(truck.location.z - origin.z).toFixed(1)}`);
+        if (Math.abs(pitch) > limit) wrong.push(`${label}: ${seen.at(-1)}`);
+        return truck.location.z - origin.z > 44;
+      },
+    });
+    if (truck.location.z - origin.z < 40) throw new Error(`${label}: truck stopped at z ${(truck.location.z - origin.z).toFixed(1)}`);
+    truck.remove();
+    checks.push(`${label}: pitch never over ${limit} degrees`);
+  };
+  const rows = (blocks) => () => {
+    for (let z = 5; z < 40; z++) if (z % 3 === 0) fill(dimension, at(origin, -3, z), at(origin, 3, z), blocks[z / 3 % blocks.length]);
+  };
+  const passage = () => fill(dimension, at(origin, -4, 12, GROUND_Y + 2), at(origin, 4, 30, GROUND_Y + 2), "stone");
+  for (const [pace, forward] of [["a third of", 0.33], ["full", 1]]) {
+    await cross(`meadow at ${pace} throttle`, forward, 0, rows(["short_grass", "poppy", "torch", "rail"]));
+    await cross(`carpets at ${pace} throttle`, forward, atMost(1 / 16), rows(["white_carpet"]));
+    await cross(`passage 2 blocks high at ${pace} throttle`, forward, 0, passage);
+  }
+  if (wrong.length) throw new Error(`${wrong.length} readings tilted: ${wrong.slice(0, 25).join("; ")}`);
+  return checks;
+}
+
 // /kill destroys a truck, from the server and from a player's command, as the Client Input Run's fresh_truck needs.
 async function kill_command({ dimension, origin, driver, run }) {
   const seen = [];
@@ -1896,7 +1975,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
   flotation_water, flotation_lava, trample, heavy_collision, demolition, foliage_shearing,
-  dye_repaint, retrieval, retrieval_full_health, incline_pitch, spawn_sources, two_seat_drop,
+  dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
   kill_command,
 };

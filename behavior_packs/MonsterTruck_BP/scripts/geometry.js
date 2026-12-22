@@ -5,6 +5,8 @@
 // Body footprint used for Tire Trample contact (collision_box width, nose-to-tail length).
 export const TRUCK_WIDTH = 2.25;
 export const TRUCK_LENGTH = 3.6;
+// Height of the collision box: nothing solid is lower than this over the space the truck stands in.
+export const TRUCK_HEIGHT = 1.95;
 // How far outside the footprint a mob still counts as under the tires.
 export const CONTACT_PERIMETER = 1.6;
 
