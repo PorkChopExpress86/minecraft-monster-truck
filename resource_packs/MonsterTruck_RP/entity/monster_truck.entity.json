@@ -34,14 +34,24 @@
       "animations": {
         "engine_idle": "animation.blake.monster_truck.engine_idle",
         "wheel_spin": "animation.blake.monster_truck.wheel_spin",
+        "wheel_roll": "animation.blake.monster_truck.wheel_roll",
         "body_bob": "animation.blake.monster_truck.body_bob",
         "drive_controller": "controller.animation.blake.monster_truck.drive",
         "pitch": "animation.blake.monster_truck.pitch",
         "steer": "animation.blake.monster_truck.steer"
       },
       "scripts": {
+        "initialize": [
+          "variable.front_roll = 0.0;",
+          "variable.rear_roll = 0.0;"
+        ],
+        "pre_animation": [
+          "variable.front_roll = math.mod(variable.front_roll + query.property('blake:wheel_speed') * query.delta_time * 20.0, 360.0);",
+          "variable.rear_roll = math.mod(variable.rear_roll + (query.property('blake:wheels_locked') ? 0.0 : query.property('blake:wheel_speed') * query.delta_time * 20.0), 360.0);"
+        ],
         "animate": [
           "drive_controller",
+          "wheel_roll",
           "pitch",
           "steer"
         ]

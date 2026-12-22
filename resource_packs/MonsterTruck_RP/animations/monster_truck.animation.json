@@ -13,31 +13,22 @@
       "animation_length": 1.0,
       "sound_effects": {
         "0.0": { "effect": "engine_drive" }
-      },
+      }
+    },
+    "animation.blake.monster_truck.wheel_roll": {
+      "loop": true,
       "bones": {
         "wheel_fl": {
-          "rotation": {
-            "0.0": [0, 0, 0],
-            "1.0": [360, 0, 0]
-          }
+          "rotation": [ "variable.front_roll", 0, 0 ]
         },
         "wheel_fr": {
-          "rotation": {
-            "0.0": [0, 0, 0],
-            "1.0": [360, 0, 0]
-          }
+          "rotation": [ "variable.front_roll", 0, 0 ]
         },
         "wheel_rl": {
-          "rotation": {
-            "0.0": [0, 0, 0],
-            "1.0": [360, 0, 0]
-          }
+          "rotation": [ "variable.rear_roll", 0, 0 ]
         },
         "wheel_rr": {
-          "rotation": {
-            "0.0": [0, 0, 0],
-            "1.0": [360, 0, 0]
-          }
+          "rotation": [ "variable.rear_roll", 0, 0 ]
         }
       }
     },

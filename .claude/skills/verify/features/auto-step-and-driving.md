@@ -8,6 +8,7 @@ Ground driving lets a seated player pilot the monster truck (`blake:monster_truc
 - `drive-steer`: A turns front wheels left and rear wheels right; D turns front wheels right and rear wheels left; vehicle turns only while rolling.
 - `drive-auto-step`: Automatically ascends vertical 2-block ledges while driven forward without manual jump inputs.
 - `drive-sightline`: Driver eye-line is positioned level with the clear windshield, providing an unobstructed forward sightline over the sloped hood.
+- `drive-wheel-roll`: The wheels roll the way the truck moves, at its speed up to a cap, rest when it rests, and the rear ones stand still while Space locks them (`-Mode Scenarios -Only wheel_roll`, `-Mode Client -Only wheel_views`).
 - `drive-incline-pitch`: Dual-axle chassis and wheels smoothly pitch to match uphill climbs and downhill slopes.
 - `drive-door-dismount`: Sneak dismount on solid ground safely teleports the driver 1.8 blocks out beside the left driver door (or passenger out beside the right passenger door) with 2 blocks vertical air clearance.
 - `visual-engine-suspension`: Exposed V8 engine block, supercharger blower scoop, side exhaust headers, cab roll cage, and 4-link dual-reservoir coilover suspension.

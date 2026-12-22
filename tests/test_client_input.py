@@ -474,6 +474,8 @@ class World:
         self.fall_per_query = fall_per_query
         self.falling = False
         self.commands = []
+        # (blake:wheel_speed, blake:wheels_locked) while these keys are held.
+        self.wheels = lambda held: {("s",): (-27, 0), ("space",): (20, 1), ("w",): (36, 0)}.get(held, (0, 0))
         # Ticks since the truck landed (-1 in the air): a drop lands on the second look; each key tap takes ticks_per_tap.
         self.grounded = 100
         self.ticks_per_tap = ticks_per_tap
@@ -515,6 +517,9 @@ class World:
         if line == "scoreboard players list jump":
             jump = int(self.space_registers and "space" in self.held)
             return {"statusCode": 0, "statusMessage": f"- mt_probe: {jump} (mt_probe)"}
+        if line in ("scoreboard players list wheel_speed", "scoreboard players list wheels_locked"):
+            value = self.wheels(self.held)[line.endswith("locked")]
+            return {"statusCode": 0, "statusMessage": f"- mt_probe: {value} (mt_probe)"}
         if line in ("scoreboard players list sneaking", "scoreboard players list sneak_button"):
             return {"statusCode": 0, "statusMessage": "- mt_probe: 0 (mt_probe)"}
         return {"statusCode": 0, "statusMessage": "ok"}
@@ -761,6 +766,28 @@ def test_sneak_after_a_small_step_must_work_from_the_landing_on():
         run_check("sneak_after_small_step", World(riding_after_sneak=[0] + [1] * 8))
     with pytest.raises(client_checks.CheckFailed, match="proves nothing"):
         run_check("sneak_after_small_step", World(ticks_per_tap=9))
+
+
+def test_wheel_views_must_show_the_truck_with_the_wheels_sent_as_they_should_roll(monkeypatch):
+    def run(wheels=None, paint=0.05):
+        world = World()
+        world.wheels = wheels or world.wheels
+        monkeypatch.setattr(client_checks, "red_share", lambda shot: paint)
+        shots = []
+        ctx = client_checks.Context(world, WorldInput(world), base=(0, -60, 0), sleep=lambda s: None,
+                                    capture=lambda name: shots.append(name) or name)
+        return client_checks.CHECKS["wheel_views"](ctx), shots
+
+    detail, shots = run()
+    assert "-27" in detail and "wheels/reversing_1" in shots and "wheels/braking_on_space_1" in shots
+    with pytest.raises(client_checks.CheckFailed, match="reversing, the wheels were not sent as rolling backward"):
+        run(lambda held: (27, 0) if held else (0, 0))
+    with pytest.raises(client_checks.CheckFailed, match="rear wheels were not sent as locked"):
+        run(lambda held: {("s",): (-27, 0), ("space",): (20, 0)}.get(held, (0, 0)))
+    with pytest.raises(client_checks.CheckFailed, match="no shot shows the truck"):
+        run(paint=0.0)
+    with pytest.raises(client_checks.CheckFailed, match="at rest the wheels still turn 5"):
+        run(lambda held: {("s",): (-27, 0), ("space",): (20, 1)}.get(held, (5, 0)))
 
 
 def test_palette_screenshots_paint_each_color_and_capture_it(tmp_path, monkeypatch):

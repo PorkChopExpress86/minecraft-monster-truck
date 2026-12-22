@@ -17,7 +17,7 @@ import {
 } from "./amphibious.js";
 import { isLiquidBlock } from "./block_shape.js";
 import { createDrivingState, groundRetention, headingVector, stepDriving } from "./driving.js";
-import { AXLE_OFFSET, TRUCK_WIDTH } from "./geometry.js";
+import { AXLE_OFFSET, MAX_WHEEL_SPEED, TRUCK_WIDTH, WHEEL_DEGREES_PER_BLOCK } from "./geometry.js";
 import { MOLTEN_TIRE_TICKS, refusedGears, releaseHolds, stepContact } from "./contact.js";
 import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
 
@@ -121,6 +121,17 @@ const JUMP_PERMISSION = 6;
 // Horizontal velocity the engine keeps per tick while airborne; measured in
 // docs/agents/bedrock-physics.md (Air row) — read it before retuning.
 export const AIR_DRAG_RETENTION = 0.91;
+
+/**
+ * How fast the wheels turn, in degrees per tick (the blake:wheel_speed property): the way the truck is driven, as far
+ * as it really moved that way, so they rest against a wall and are not turned by a push from outside.
+ * @param {number} drivenSpeed signed, blocks per tick
+ * @param {number} movedAhead blocks the truck moved along its facing since the last tick
+ */
+function wheelSpeed(drivenSpeed, movedAhead) {
+  const rolled = Math.max(0, Math.min(Math.abs(drivenSpeed), movedAhead * Math.sign(drivenSpeed)));
+  return Math.sign(drivenSpeed) * Math.min(MAX_WHEEL_SPEED, Math.round(rolled * WHEEL_DEGREES_PER_BLOCK)) + 0; // no -0
+}
 
 /** @returns {TruckState} */
 export function createTruckState() {
@@ -441,6 +452,18 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
   });
   // The driving speed goes with the engine's, or the next tick would push the truck on into the mob.
   if (halted) state.driving = { ...state.driving, speed: 0 };
+
+  // The client rolls the wheels by these (the resource pack's client entity). Space locks the rear ones where it
+  // brakes: not in the air.
+  const wheels = {
+    "blake:wheel_speed": wheelSpeed(state.driving.speed, dx * facing.x + dz * facing.z),
+    "blake:wheels_locked": wheelsDown && Boolean(driverControls.handbrake),
+  };
+  for (const [property, value] of Object.entries(wheels)) {
+    try {
+      truck.setProperty(property, value);
+    } catch {}
+  }
 
   // Foliage Shearing at any speed with a driver; Wood Demolition needs momentum.
   demolishAhead(dimension, {
