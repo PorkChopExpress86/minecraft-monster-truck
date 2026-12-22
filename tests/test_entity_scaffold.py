@@ -66,10 +66,11 @@ def test_the_pack_defines_its_own_mount_texts_and_changes_none_of_minecrafts():
                         .read_text(encoding="utf-8"))["minecraft:entity"]
     prompt = entity["components"]["minecraft:rideable"]["interact_text"]
     assert texts.get(prompt) == "Drive"
+    assert texts.get(prompt + ".touch") == ":horse_ride: Drive", "on touch controls the client reads this one"
     # The client looks up the form for the player's controls (console: keyboard and gamepad, scheme: touch), then the
     # plain one, and shows the plain key itself when that is missing too. On touch, Sneak's button is a dismount button
     # while riding (Client Input Run 0a22aabb), and Minecraft's own hints for horses name it so.
-    for form, button in (("", "sneak"), ("console.", "sneak"), ("scheme.", "dismount")):
+    for form, button in (("", ":_input_key.sneak:"), ("console.", ":_input_key.sneak:"), ("scheme.", "dismount")):
         hint = texts.get(f"action.hint.exit.{form}{entity['description']['identifier']}", "")
         assert button in hint.lower(), f"{form or 'plain'} exit hint: {hint!r}"
         assert not {"jump", "space"} & set(hint.lower().replace(":", " ").replace(".", " ").split()), hint

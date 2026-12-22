@@ -294,6 +294,14 @@ test("a second fall that begins within 8 ticks of a landing protects the riders 
   assert.equal(world.input.protectedRiders.size, 2, "on the second landing");
 });
 
+test("a rider who got out after a small step and boarded again is protected in the next fall", () => {
+  const { world, passenger } = landedTogether(1);
+  world.step(() => world.truck.detach(passenger));
+  world.step(() => world.truck.seated.push(passenger));
+  fallFromRest(world, 4);
+  assert.equal(world.input.protectedRiders.get("passenger"), world.truck.id);
+});
+
 test("one rider's repeated exits do not hold up the other's", () => {
   const { world, driver, passenger, landed } = landedTogether(3);
   for (const after of [2, 5, 8]) {

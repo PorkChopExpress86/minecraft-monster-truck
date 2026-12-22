@@ -760,9 +760,9 @@ def test_sneak_after_a_splash_must_get_the_player_out_onto_land_in_reach():
 
 def test_sneak_after_a_small_step_must_work_from_the_landing_on():
     assert "one Sneak within 4 ticks" in run_check("sneak_after_small_step", World())
-    with pytest.raises(client_checks.CheckFailed, match="one Sneak .* in seat 1, 8 presses .* in seat 0"):
+    with pytest.raises(client_checks.CheckFailed, match="one Sneak .* in seat 1, 5 presses .* in seat 0"):
         run_check("sneak_after_small_step", World(riding_after_sneak=[1, 0]))
-    with pytest.raises(client_checks.CheckFailed, match="one Sneak .* in seat 0, 8 presses .* in seat 1"):
+    with pytest.raises(client_checks.CheckFailed, match="one Sneak .* in seat 0, 5 presses .* in seat 1"):
         run_check("sneak_after_small_step", World(riding_after_sneak=[0] + [1] * 8))
     with pytest.raises(client_checks.CheckFailed, match="proves nothing"):
         run_check("sneak_after_small_step", World(ticks_per_tap=9))
@@ -772,7 +772,7 @@ def test_wheel_views_must_show_the_truck_with_the_wheels_sent_as_they_should_rol
     def run(wheels=None, paint=0.05):
         world = World()
         world.wheels = wheels or world.wheels
-        monkeypatch.setattr(client_checks, "red_share", lambda shot: paint)
+        monkeypatch.setattr(client_checks, "red_share", lambda shot: paint() if callable(paint) else paint)
         shots = []
         ctx = client_checks.Context(world, WorldInput(world), base=(0, -60, 0), sleep=lambda s: None,
                                     capture=lambda name: shots.append(name) or name)
@@ -786,6 +786,8 @@ def test_wheel_views_must_show_the_truck_with_the_wheels_sent_as_they_should_rol
         run(lambda held: {("s",): (-27, 0), ("space",): (20, 0)}.get(held, (0, 0)))
     with pytest.raises(client_checks.CheckFailed, match="no shot shows the truck"):
         run(paint=0.0)
+    paints = iter([0.0, 0.0, 0.0])
+    assert run(paint=lambda: next(paints, 0.05)), "a run that shows no truck is done again"
     with pytest.raises(client_checks.CheckFailed, match="at rest the wheels still turn 5"):
         run(lambda held: {("s",): (-27, 0), ("space",): (20, 1)}.get(held, (5, 0)))
 

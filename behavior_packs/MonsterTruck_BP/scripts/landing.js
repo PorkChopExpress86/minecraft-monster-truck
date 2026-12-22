@@ -307,9 +307,8 @@ export function stepLanding(truck, dimension, landing, frame) {
   if (falling && !landing.isFalling) {
     beginFall(landing, loc.y - dy);
     // A rider who left on the tick the fall begins is put back below, so they are protected too.
-    if (!landing.protectedRiderIds.size) {
-      protectRidersForLifecycle(protectedRiders, landing, truck.id, new Set([...prevRiderIds, ...riderIds]));
-    }
+    // Riders still protected from the last landing stay so.
+    protectRidersForLifecycle(protectedRiders, landing, truck.id, new Set([...landing.protectedRiderIds, ...prevRiderIds, ...riderIds]));
   }
 
   // Pneumatic Shock Absorption & Landing Detection
