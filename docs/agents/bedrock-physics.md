@@ -44,7 +44,7 @@ The vanilla definitions (`behavior_packs/vanilla*/__brarchive/entities.brarchive
 | `happy_ghast` | 1.0 only while immobile, else 0 | 4.0 | no: spared from contact, because it has `minecraft:is_tamed` |
 | `armor_stand` | 1.0 | 0.5 | no: not a mob |
 
-The next highest is the ravager's 0.75. `getAABB().extent` read half of each width in the table (run f8ee3642).
+The next highest are one sulfur cube variant (`minecraft:sulfur_cube_slow_sliding`) at 0.8 and the ravager at 0.75. `getAABB().extent` read half of each width in the table (run f8ee3642).
 
 ## Vertical lifts: the move uses the set velocity, then drag
 
