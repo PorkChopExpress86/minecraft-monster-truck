@@ -5,10 +5,29 @@
 
 const DOWN = { x: 0, y: -1, z: 0 };
 
+const LAVA = new Set(["minecraft:lava", "minecraft:flowing_lava"]);
+// Seagrass, kelp and bubble columns only exist in water, but read as their own block types (run a2471823).
+const WATER = new Set([
+  "minecraft:water", "minecraft:flowing_water", "minecraft:seagrass", "minecraft:kelp", "minecraft:bubble_column",
+]);
+
+/**
+ * Whether a block is a liquid through and through, so that nothing stands on it.
+ * @param {string} [typeId]
+ */
 export function isLiquidBlock(typeId) {
-  if (!typeId) return false;
-  const id = typeId.replace("minecraft:", "").toLowerCase();
-  return id === "water" || id === "flowing_water" || id === "lava" || id === "flowing_lava";
+  return typeId !== undefined && (WATER.has(typeId) || LAVA.has(typeId));
+}
+
+/**
+ * The liquid that floats a truck in this block, if any. Other blocks can hold water too: coral, a slab or stairs.
+ * @param {import("./truck_tick.js").WorldBlock} [block]
+ * @returns {"water" | "lava" | undefined}
+ */
+export function liquidIn(block) {
+  if (!block) return undefined;
+  if (LAVA.has(block.typeId)) return "lava";
+  return WATER.has(block.typeId) || block.isWaterlogged ? "water" : undefined;
 }
 
 /**
@@ -40,6 +59,20 @@ export function unseenSupport(block) {
   if (block.typeId === "minecraft:snow_layer") return Number(block.permutation.getState("height") ?? 0) / 8;
   if (block.typeId === "minecraft:scaffolding") return 1;
   return undefined;
+}
+
+/**
+ * Whether a rider set down on the block at (x, y, z) stands clear of any liquid. A waterlogged block must hold them up
+ * itself: a slab does, coral lets them sink.
+ * @param {import("./truck_tick.js").WorldDimension} dimension
+ * @param {number} x
+ * @param {number} y
+ * @param {number} z
+ */
+export function isDryFloor(dimension, x, y, z) {
+  const block = dimension.getBlock({ x, y, z });
+  if (!block || block.isAir || isLiquidBlock(block.typeId)) return false;
+  return !block.isWaterlogged || lookDown(dimension, { x: x + 0.5, y: y + 0.99, z: z + 0.5 }, 1)?.block.location.y === y;
 }
 
 // The middle of a block, then its edges: a closed door or an open trapdoor fills one edge only (run b3f3cf4a).

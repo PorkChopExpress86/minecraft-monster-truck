@@ -15,9 +15,9 @@ const TOPS = {
 };
 // Blocks the ray passes through unless asked not to, though the truck rests on a carpet and on deep snow.
 const PASSABLE = new Set([
-  "white_carpet", "wooden_pressure_plate", "rail", "snow_layer", "poppy", "torch", "short_grass", "scaffolding",
+  "white_carpet", "wooden_pressure_plate", "rail", "snow_layer", "poppy", "torch", "short_grass", "scaffolding", "coral_fan",
 ].map((id) => "minecraft:" + id));
-const LIQUIDS = new Set(["water", "flowing_water", "lava", "flowing_lava"].map((id) => "minecraft:" + id));
+const LIQUIDS = new Set(["water", "flowing_water", "lava", "flowing_lava", "seagrass", "kelp", "bubble_column"].map((id) => "minecraft:" + id));
 
 const key = (x, y, z) => `${Math.floor(x)},${Math.floor(y)},${Math.floor(z)}`;
 

@@ -19,7 +19,7 @@
       "flotation_water", "flotation_lava", "trample", "spares_projectiles", "heavy_collision", "demolition", "road_surface", "foliage_shearing",
       "dye_repaint", "retrieval", "incline_pitch", "level_on_flat", "spawn_sources",
       "two_seat_drop", "exits_after_landing", "liquid_start_water", "liquid_start_lava", "shoreline_wall", "shoreline_step", "shoreline_uneven_water", "shoreline_uneven_lava",
-      "seat_swap", "door_dismount", "reseat_keeps_seats", "lava_stay_keeps_seats", "liquid_drop_water", "liquid_drop_lava", "kill_command"
+      "seat_swap", "door_dismount", "reseat_keeps_seats", "lava_stay_keeps_seats", "liquid_drop_water", "liquid_drop_lava", "underwater_plants", "kill_command"
     ],
     "opt_in_scenarios": ["retrieval_full_health"],
     "timeout_seconds": 1200

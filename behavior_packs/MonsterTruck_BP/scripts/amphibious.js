@@ -1,7 +1,7 @@
 // Amphibious flotation and shoreline step-up physics for Monster Truck. Propulsion on
 // liquids is the same script-driven driving as on land (driving.js, ADR-0017).
 
-import { isInTheWay, isLiquidBlock } from "./block_shape.js";
+import { isDryFloor, isInTheWay } from "./block_shape.js";
 import { TRUCK_WIDTH } from "./geometry.js";
 
 // Share of velocity a floating truck keeps after the engine's liquid drag, measured by
@@ -14,13 +14,12 @@ export const LIQUID_DRAG_RETENTION = { water: 0.86, lava: 0.72 };
 // (Client Input Run, docs/agents/bedrock-physics.md).
 export const DRY_LAND_REACH = 4;
 
-// Dry footing: a block that is neither air nor liquid, with air at the feet and head above it.
+// Dry footing: a dry floor with air at the feet and head above it.
 function isDryFooting(dimension, x, y, z) {
   try {
-    const below = dimension.getBlock({ x, y: y - 1, z });
     const feet = dimension.getBlock({ x, y, z });
     const head = dimension.getBlock({ x, y: y + 1, z });
-    return Boolean(below && !below.isAir && !isLiquidBlock(below.typeId) && feet?.isAir && head?.isAir);
+    return Boolean(feet?.isAir && head?.isAir && isDryFloor(dimension, x, y - 1, z));
   } catch {
     return false;
   }
