@@ -3,6 +3,7 @@ import { DRIVING, headingVector } from "../driving.js";
 import { findDryLanding } from "../amphibious.js";
 import { calculateTrampleDamage, HEAVY_RAM_MIN_DAMAGE, HEAVY_RAM_SPEED, HIT_COOLDOWN_TICKS, isInContactPerimeter } from "../contact.js";
 import { PITCH_AXLE_SPAN, TRUCK_WIDTH } from "../geometry.js";
+import { WOOD_MOMENTUM_THRESHOLD } from "../demolition.js";
 import { DURABILITY, DURABILITY_PROPERTY } from "../durability.js";
 import { CRUSH_STOMP_RADIUS } from "../landing.js";
 import {
@@ -1360,6 +1361,36 @@ async function demolition({ dimension, origin, driver, run }) {
   if (truck.location.z < origin.z + 22) throw new Error("Truck did not drive through the demolished walls");
   if (dimension.getBlock(at(origin, 4, 12)).typeId !== "minecraft:stone") throw new Error("Demolition destroyed stone");
   checks.push("driving through plank and glass walls demolishes them; stone untouched");
+  truck.remove();
+
+  // Slabs across the truck's path at speed (#54): stone-like and wool ones survive, a wooden one breaks.
+  park(driver, origin);
+  resetArena(dimension, origin);
+  const slabs = [[14, "tuff_slab", true], [22, "white_wool_slab", true], [30, "oak_slab", false]];
+  for (const [z, slab] of slabs) fill(dimension, at(origin, -2, z), at(origin, 2, z), slab);
+  const crosser = spawnTruck(dimension, run, at(origin, 0, -4));
+  await wait(10);
+  await board(driver, crosser, 0);
+  let slowest = Infinity;
+  let last = crosser.location;
+  await drive(driver, 80, {
+    onTick: () => {
+      const moved = horizontal(crosser.location, last);
+      last = crosser.location;
+      const z = last.z - origin.z;
+      if (z > 10 && z < 32) slowest = Math.min(slowest, moved);
+      return z > 36;
+    },
+  });
+  if (last.z - origin.z < 34) throw new Error(`Truck did not cross the slabs: z ${(last.z - origin.z).toFixed(1)}`);
+  // Below the threshold no slab would break, and the survivors would prove nothing.
+  if (slowest <= WOOD_MOMENTUM_THRESHOLD) throw new Error(`Truck slowed to ${slowest.toFixed(2)} blocks/tick among the slabs, too slow to demolish anything`);
+  for (const [z, slab, survives] of slabs) {
+    const left = [-2, -1, 0, 1, 2].filter(x => dimension.getBlock(at(origin, x, z)).typeId === `minecraft:${slab}`).length;
+    if (survives && left !== 5) throw new Error(`Driving over ${slab} broke ${5 - left} of 5`);
+    if (!survives && dimension.getBlock(at(origin, 0, z)).typeId !== "minecraft:air") throw new Error(`${slab} in the truck's path did not break`);
+  }
+  checks.push(`at ${slowest.toFixed(2)} blocks/tick or more, tuff and wool slabs in the truck's path survive and an oak slab breaks`);
   return checks;
 }
 
@@ -1374,7 +1405,22 @@ async function foliage_shearing({ dimension, origin, driver, run }) {
     if (dimension.getBlock(at(origin, x, z, GROUND_Y + y)).typeId.includes("leaves")) remaining.push(`${x},${y},${z}`);
   }
   if (remaining.length) throw new Error("Foliage Shearing left leaves at rest: " + remaining.join(" "));
-  return ["parked truck with a driver shears an overhanging canopy"];
+
+  // In the same spot a flower pot and a sapling stay (#54), beside leaves that are cleared.
+  const spared = [[-1, "flower_pot"], [1, "oak_sapling"]];
+  for (const [x, block] of spared) fill(dimension, at(origin, x, 5), at(origin, x, 5), block);
+  fill(dimension, at(origin, 0, 5), at(origin, 0, 5), 'oak_leaves ["persistent_bit"=true]');
+  await wait(20);
+  const leaves = dimension.getBlock(at(origin, 0, 5)).typeId;
+  if (leaves !== "minecraft:air") throw new Error("Foliage Shearing left leaves at ground height: " + leaves);
+  for (const [x, block] of spared) {
+    const now = dimension.getBlock(at(origin, x, 5)).typeId;
+    if (now !== `minecraft:${block}`) throw new Error(`Foliage Shearing removed the ${block} ahead of a parked truck: ${now}`);
+  }
+  return [
+    "parked truck with a driver shears an overhanging canopy",
+    "a flower pot and a sapling ahead of it stay, while leaves between them are cleared",
+  ];
 }
 
 async function dye_repaint({ dimension, origin, driver, run }) {

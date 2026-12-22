@@ -8,20 +8,28 @@ const HARD_EXCLUSIONS = [
 
 // Structural wood keywords
 const WOOD_KEYWORDS = [
-  "log", "wood", "stem", "hyphae", "planks", "fence", "gate",
-  "door", "trapdoor", "stairs", "slab"
+  "log", "wood", "hyphae", "planks", "fence", "gate", "door", "trapdoor"
 ];
+
+// Shapes that come in every material (tuff and wool slabs, melon stems): wooden only with a wood's name in the id.
+const SHARED_SHAPES = ["stairs", "slab", "stem"];
+const WOOD_NAMES = [
+  "oak", "spruce", "birch", "jungle", "acacia", "mangrove", "cherry", "bamboo", "poplar", "crimson", "warped"
+];
+
+// Plantable blocks the foliage words would catch: players plant these, so they stay, wild or planted (ADR-0009).
+const SPARED_PLANTS = ["flower_pot", "sapling", "sweet_berry_bush", "chorus_flower", "torchflower"];
 
 export function isFoliage(typeId) {
   if (!typeId) return false;
   const id = typeId.replace("minecraft:", "").toLowerCase();
+  if (SPARED_PLANTS.some((plant) => id.includes(plant))) return false;
   return (
     id.includes("leaves") ||
     id.includes("vine") ||
     id === "grass" ||
     id === "tall_grass" ||
     id.includes("fern") ||
-    id.includes("sapling") ||
     id.includes("flower") ||
     id.includes("bush") ||
     id.includes("azalea") ||
@@ -40,7 +48,8 @@ export function isDestructibleWoodOrGlass(typeId) {
 
   if (id.includes("glass")) return true;
 
-  return WOOD_KEYWORDS.some((kw) => id.includes(kw));
+  if (WOOD_KEYWORDS.some((kw) => id.includes(kw))) return true;
+  return SHARED_SHAPES.some((shape) => id.includes(shape)) && WOOD_NAMES.some((wood) => id.includes(wood));
 }
 
 export const WOOD_MOMENTUM_THRESHOLD = 0.25;

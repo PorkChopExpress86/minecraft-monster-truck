@@ -41,7 +41,7 @@ The vehicle's capability to fracture and clear wooden blocks, structural furnitu
 _Avoid_: Mining, digging, block breaking
 
 **Foliage Shearing**:
-The vehicle's continuous contact clearing of leaves, vines, and canopy overhangs, active even at low or resting speeds to prevent vehicle entanglement under trees.
+The vehicle's continuous contact clearing of leaves, vines, wild plants, and canopy overhangs, active even at low or resting speeds to prevent vehicle entanglement under trees. Flower pots and plantable blocks (saplings, sweet berry bushes, chorus flowers, torchflowers and their crops) are spared, wild or planted.
 _Avoid_: Tree cutting, trimming, defoliation
 
 **Tire Trample**:
