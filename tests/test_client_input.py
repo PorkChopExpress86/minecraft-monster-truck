@@ -753,6 +753,16 @@ def test_sneak_after_a_splash_must_get_the_player_out_onto_land_in_reach():
         run_check("sneak_after_splash", World(player_xz_after_sneak=(-16.5, -2.5), player_y_after_sneak=-61.0))
 
 
+def test_sneak_after_a_small_step_must_work_from_the_landing_on():
+    assert "one Sneak within 4 ticks" in run_check("sneak_after_small_step", World())
+    with pytest.raises(client_checks.CheckFailed, match="one Sneak .* in seat 1, 8 presses .* in seat 0"):
+        run_check("sneak_after_small_step", World(riding_after_sneak=[1, 0]))
+    with pytest.raises(client_checks.CheckFailed, match="one Sneak .* in seat 0, 8 presses .* in seat 1"):
+        run_check("sneak_after_small_step", World(riding_after_sneak=[0] + [1] * 8))
+    with pytest.raises(client_checks.CheckFailed, match="proves nothing"):
+        run_check("sneak_after_small_step", World(ticks_per_tap=9))
+
+
 def test_palette_screenshots_paint_each_color_and_capture_it(tmp_path, monkeypatch):
     world = World()
     shots = []

@@ -94,6 +94,15 @@ Driven down steps, the truck does not touch each one. The most height it lost be
 
 So at speed down a 1:1 flight the truck flies off the top, lands 3 or more blocks lower, and Crush Stomps by the 3-block rule. Measured from the third tick, as before #49, those flights lost 0.34 blocks: 4.0 and more stomped then too, 3.0 did not.
 
+How often one Sneak gets a rider out while W is held down a descent (#58). The truck's motion is from the engine (run edd0e147); an exit was then replayed through `landing.js` on each tick of it, before and after the change. The rest are presses in the air, or on stairs within 8 ticks of a landing from 3 or more blocks:
+
+| Descent | Before | After |
+|---|---|---|
+| 1-block steps 2, 3, 4, 6 apart, full throttle | 11%, 8%, 12%, 22% | 83%, 88%, 90%, 92% |
+| 1-block steps 2 apart, half throttle | 10% | 88% |
+| Stair blocks, half throttle | 9% | 84% |
+| Stair blocks, full throttle | 9% | 55% |
+
 ## A floating truck is never on the ground
 
 `isOnGround` read false on every tick a truck spent in water or lava, after it drove in off a shore level with the surface, 1 or 2 blocks above it, or dropped 8 blocks (runs 5a6ca333 and fcd02222; pool 11 blocks deep). `landing.js` therefore ends a drop when the truck floats, not only when it lands.
@@ -126,6 +135,7 @@ A GameTest simulated player exists as a player object only in the script runtime
 Measured in the Linux client 1.26.52.3 (flatpak mcpelauncher) through `./test-addon.sh Client` (ADR-0019). The dedicated server shows none of these.
 
 - **Riding and Sneak.** A riding player never reads `isSneaking`, and the Sneak button reads Released while riding and for the ticks after a Sneak dismount. The only sign of a Sneak exit is the rider leaving the seat. `landing.js` therefore treats any exit on steady ground, without Jump, that leaves the rider within `SNEAK_EXIT_REACH` of the truck in its dimension as Sneak (Dismount placement above).
+- **An undone exit is invisible to the probe.** The add-on puts the rider back before the harness probe runs, so `lost` stays 0 (run 1640da8e). To show that a Sneak was undone, time the press against the event (`grounded`) and look at the seat afterwards, as `sneak_after_small_step` does.
 - **Riding and Space.** Minecraft dismounts a rider of a plain `minecraft:rideable` who presses Space. The Jump button reads Pressed on the tick before that exit and for 4 or more ticks after it (`SPACE_EXIT_GRACE_TICKS` in `truck_tick.js`). The add-on now keeps Jump off for seated players (below), and keeps the re-seat as a backstop.
 - **Input permissions while riding** (#40, run a7547b52, add-on re-seat disabled). With the Jump input permission disabled (`player.inputPermissions.setPermissionCategory(InputPermissionCategory.Jump, false)`, or `/inputpermission set @s jump disabled`), Space no longer dismounts: the rider stayed seated on every tick, and `inputInfo` still reads the Jump button as Pressed, so the handbrake input survives. With the Dismount permission disabled instead, Space still dismounts and Sneak no longer does (the API notes players "can still jump off").
 - **Entity roofs are not floors.** A player teleported 2.3 blocks above the floating truck (its collision box is 1.95 tall) fell straight through it into the water (dz -0.80 kept, dy -1.03 then -1.94). The truck's collision box does not hold players up, so a Sneak exit over liquid sets them down on dry land instead (`findDryLanding` in `amphibious.js`).

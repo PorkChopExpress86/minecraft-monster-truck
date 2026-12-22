@@ -11,7 +11,8 @@ export const PNEUMATIC_VENT_SOUND = "random.fizz";
 export const PNEUMATIC_DUST_PARTICLE = "minecraft:campfire_smoke_particle";
 // Landings from at least this many blocks of drop crush the entities beneath (ADR-0017).
 export const CRUSH_STOMP_MIN_DROP = 3;
-// Ticks after a landing or an engine detachment during which riders are reseated and protected.
+// Ticks after a landing during which riders keep their fall protection and, when the truck dropped at least
+// CRUSH_STOMP_MIN_DROP, are put back if they leave the seat (#58). An exit that is undone does not extend them.
 const RIDER_RETENTION_TICKS = 8;
 // A rider the engine sets down after a Sneak stands within this many blocks of the truck's middle when
 // the add-on sees the exit: 0.96 parked, 1.15 at top speed, 1.55 reversing (docs/agents/bedrock-physics.md,
@@ -30,14 +31,16 @@ const CONTACT_DAMAGE = "contact";
  * isFalling: a drop is in progress. fallStartY: the height it fell from.
  * restY: the height a drop starting now would be from: where the truck last stood or floated, or the top
  *   of its flight since.
- * riderRetentionUntil: last tick of the reseat/protection window.
+ * protectUntil: last tick after a landing on which the riders keep their fall protection.
+ * reseatUntil: last tick after a landing from 3 or more blocks on which a rider who leaves is put back.
  * protectedRiderIds: riders this truck has put in protectedRiders, in seat order.
  * reseatQueue: riders taken off by a reseat this tick, to put back in seat order next tick.
  * @typedef {{
  *   isFalling: boolean,
  *   fallStartY?: number,
  *   restY?: number,
- *   riderRetentionUntil?: number,
+ *   protectUntil?: number,
+ *   reseatUntil?: number,
  *   protectedRiderIds: Set<string>,
  *   reseatQueue: string[],
  * }} LandingState
@@ -45,7 +48,7 @@ const CONTACT_DAMAGE = "contact";
 
 /** @returns {LandingState} */
 export function createLandingState() {
-  return { isFalling: false, fallStartY: undefined, restY: undefined, riderRetentionUntil: undefined, protectedRiderIds: new Set(), reseatQueue: [] };
+  return { isFalling: false, fallStartY: undefined, restY: undefined, protectUntil: undefined, reseatUntil: undefined, protectedRiderIds: new Set(), reseatQueue: [] };
 }
 
 export function isCrushStompLanding(dropHeight = 0) {
@@ -301,71 +304,12 @@ export function stepLanding(truck, dimension, landing, frame) {
   // Riders a reseat took off last tick are seated again before anything reads them as gone.
   const riderIds = [...frame.riderIds, ...reseatQueued(getEntity, landing, rideable)];
 
-  // Rider dismount management. Minecraft dismounts a rider who presses Space, the add-on's handbrake, and
-  // detaches riders around drops (#32): both are undone unless the rider is sneaking. Any other exit on
-  // steady ground that leaves the rider beside the seat is Sneak: in the real client a Sneak exit never
-  // reads as sneaking on the riding player. A rider who left to somewhere else was teleported and stays.
-  const inDropWindow = falling || landing.isFalling ||
-    Boolean(landing.riderRetentionUntil && tickNumber <= landing.riderRetentionUntil);
-  if (prevRiderIds.length > riderIds.length) {
-    const currentRiderIds = new Set(riderIds);
-    const dismountedIds = prevRiderIds.filter((id) => !currentRiderIds.has(id));
-    for (const playerId of dismountedIds) {
-      try {
-        const player = getEntity(playerId);
-        if (player && player.isValid && player.typeId === "minecraft:player") {
-          const spaceExit = Boolean(jumpedRecently?.(player));
-          if (spaceExit && !inDropWindow && !player.isSneaking && rideable && rideable.addRider) {
-            // The handbrake's Space dismount: reseat without opening a drop window, so Sneak works right after.
-            reseat(rideable, landing, prevRiderIds, player);
-          } else if (inDropWindow && !player.isSneaking && rideable && rideable.addRider) {
-            // An engine detachment around a drop: reseat, tied to a bounded vehicle lifecycle.
-            if (!landing.protectedRiderIds.size) {
-              protectRidersForLifecycle(protectedRiders, landing, truck.id, prevRiderIds);
-            }
-            landing.riderRetentionUntil = tickNumber + RIDER_RETENTION_TICKS;
-            if (falling && !landing.isFalling) {
-              beginFall(landing, loc.y - dy);
-            }
-            reseat(rideable, landing, prevRiderIds, player);
-          } else if (inLiquid) {
-            // Sneak over liquid: set down on the nearest dry land. With none in reach, lava keeps the rider
-            // seated and water lets them swim.
-            const dryLand = findDryLanding(dimension, loc);
-            if (dryLand) {
-              player.teleport(dryLand, { dimension });
-            } else if (inLava && rideable && rideable.addRider) {
-              reseat(rideable, landing, prevRiderIds, player);
-              continue;
-            }
-            protectedRiders.delete(playerId);
-            landing.protectedRiderIds.delete(playerId);
-          } else {
-            if (leftBesideTheSeat(player, dimension, loc)) {
-              const isPassenger = prevRiderIds.indexOf(playerId) === 1;
-              player.teleport?.(findDoorLanding(dimension, loc, facing, isPassenger), { dimension });
-            }
-            protectedRiders.delete(playerId);
-            landing.protectedRiderIds.delete(playerId);
-          }
-        }
-      } catch {}
-    }
-  }
-
-  if (landing.isFalling ||
-      (landing.riderRetentionUntil && tickNumber <= landing.riderRetentionUntil)) {
-    restoreProtectedRiders(getEntity, landing, rideable);
-  } else if (landing.riderRetentionUntil && tickNumber > landing.riderRetentionUntil) {
-    clearProtectedRiders(protectedRiders, landing);
-    delete landing.riderRetentionUntil;
-  }
-
   // Free-fall tracking: remember where the drop began for Crush Stomp
   if (falling && !landing.isFalling) {
     beginFall(landing, loc.y - dy);
+    // A rider who left on the tick the fall begins is put back below, so they are protected too.
     if (!landing.protectedRiderIds.size) {
-      protectRidersForLifecycle(protectedRiders, landing, truck.id, riderIds);
+      protectRidersForLifecycle(protectedRiders, landing, truck.id, new Set([...prevRiderIds, ...riderIds]));
     }
   }
 
@@ -376,13 +320,14 @@ export function stepLanding(truck, dimension, landing, frame) {
       // Afloat: the engine never reports a floating truck as on the ground (runs bbc0612d and 000d9323), so the
       // drop ends here. It is no landing: nothing is vented or crushed, and a rider who leaves is let go.
       landing.isFalling = false;
-      delete landing.riderRetentionUntil;
+      delete landing.reseatUntil;
       clearProtectedRiders(protectedRiders, landing);
     } else if (grounded && dy <= 0) {
       const crushes = isCrushStompLanding((landing.fallStartY ?? loc.y) - loc.y);
       landing.isFalling = false;
       landing.restY = loc.y;
-      landing.riderRetentionUntil = tickNumber + RIDER_RETENTION_TICKS;
+      landing.protectUntil = tickNumber + RIDER_RETENTION_TICKS;
+      if (crushes) landing.reseatUntil = landing.protectUntil;
 
       // Dissipate impact energy with pneumatic venting audio and quad wheel dust particles
       try {
@@ -422,5 +367,52 @@ export function stepLanding(truck, dimension, landing, frame) {
         } catch {}
       }
     }
+  }
+
+  // Rider dismount management. Minecraft dismounts a rider who presses Space, the add-on's handbrake, and
+  // detaches riders around drops (#32): both are undone unless the rider is sneaking. That holds in the air
+  // and just after a landing from 3 or more blocks; after a smaller one Sneak works at once (#58). Any other
+  // exit that leaves the rider beside the seat is Sneak: in the real client a Sneak exit never reads as
+  // sneaking on the riding player. A rider who left to somewhere else was teleported and stays.
+  const undoesExits = landing.isFalling ||
+    (landing.reseatUntil !== undefined && tickNumber <= landing.reseatUntil);
+  if (prevRiderIds.length > riderIds.length) {
+    const currentRiderIds = new Set(riderIds);
+    const dismountedIds = prevRiderIds.filter((id) => !currentRiderIds.has(id));
+    for (const playerId of dismountedIds) {
+      try {
+        const player = getEntity(playerId);
+        if (player && player.isValid && player.typeId === "minecraft:player") {
+          if ((undoesExits || jumpedRecently?.(player)) && !player.isSneaking && rideable && rideable.addRider) {
+            reseat(rideable, landing, prevRiderIds, player);
+          } else if (inLiquid) {
+            // Sneak over liquid: set down on the nearest dry land. With none in reach, lava keeps the rider
+            // seated and water lets them swim.
+            const dryLand = findDryLanding(dimension, loc);
+            if (dryLand) {
+              player.teleport(dryLand, { dimension });
+            } else if (inLava && rideable && rideable.addRider) {
+              reseat(rideable, landing, prevRiderIds, player);
+              continue;
+            }
+            protectedRiders.delete(playerId);
+            landing.protectedRiderIds.delete(playerId);
+          } else {
+            if (leftBesideTheSeat(player, dimension, loc)) {
+              const isPassenger = prevRiderIds.indexOf(playerId) === 1;
+              player.teleport?.(findDoorLanding(dimension, loc, facing, isPassenger), { dimension });
+            }
+            protectedRiders.delete(playerId);
+            landing.protectedRiderIds.delete(playerId);
+          }
+        }
+      } catch {}
+    }
+  }
+
+  if (undoesExits) restoreProtectedRiders(getEntity, landing, rideable);
+  if (!landing.isFalling && landing.protectUntil !== undefined && tickNumber > landing.protectUntil) {
+    clearProtectedRiders(protectedRiders, landing);
+    delete landing.protectUntil;
   }
 }

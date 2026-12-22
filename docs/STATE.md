@@ -18,6 +18,7 @@ Bug batch 1 (2026-12-22, branch fix/batch-1-truck-bugs, in a PR to main, not rel
 - "if there is something strange then prompt me for input" (re: test thresholds/outcomes)
 - "do not look into the separt containers" (re: NetherNet errors on minecraft-creative/minecraft-survival)
 ## Decisions
+- DECISION (user, 2026-12-22, #58): Sneak-exit rule, narrowed: in the air every exit is undone; after a landing it is undone only if the truck dropped 3 or more blocks, for 8 ticks from the landing; an undone exit never restarts or extends that, for either rider. Replaces the landing part of the 2026-10-04 rule below.
 - DECISION (user, 2026-12-22): #49: a truck driven off a stair flight fast enough to fly 3 or more blocks down Crush Stomps, as off a ramp ('keep stairs crushing'); no exemption for stairs.
 - DECISION (user, 2026-10-05): Sneak exit over liquid -> 'Nearest dry land (Recommended)': set the player down on the nearest safe block (solid below, 2 air) within a few blocks; none in reach: over lava keep them seated, over water let them swim. Was: teleport onto the roof, which is not solid for players (Client Input Run diag: player falls through, dz -0.80 then dy -1.94).
 - DECISION (user, 2026-10-04): #40 implement 'Implement, keep re-seat (Recommended)': disable a seated player's Jump input permission while in a truck, restore it on exit, truck removal and spawn/rejoin; keep the script Space re-seat as a backstop.

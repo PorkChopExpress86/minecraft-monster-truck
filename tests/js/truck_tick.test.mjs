@@ -186,27 +186,117 @@ function detachAfterLanding(refuseFor, { beforeReseat } = {}) {
   return { world, driver, landed, detachedAt };
 }
 
-test("a rider the engine detaches after landing is reseated within the 8-tick retention window", () => {
-  const { world, driver, detachedAt } = detachAfterLanding(7);
-  assert.equal(world.tick, detachedAt + 8);
+test("a rider the engine detaches after a 3-block landing is reseated within 8 ticks of the landing", () => {
+  const { world, driver, landed } = detachAfterLanding(6);
+  assert.equal(world.tick, landed + 8);
   assert.ok(world.truck.seated.includes(driver), "reseated on the last tick of the window");
 });
 
 test("the retention window is bounded: no reseat once it has passed", () => {
-  const { world, driver, detachedAt } = detachAfterLanding(8);
-  assert.equal(world.tick, detachedAt + 9);
+  const { world, driver, landed } = detachAfterLanding(7);
+  assert.equal(world.tick, landed + 9);
   assert.ok(!world.truck.seated.includes(driver), "no reseat after the window");
   assert.equal(world.input.protectedRiders.has("driver"), false);
 });
 
 test("a protected rider who sneaks during the retention window is not pulled back into the seat", () => {
-  const { world, driver, detachedAt } = detachAfterLanding(3, {
+  const { world, driver, landed } = detachAfterLanding(3, {
     beforeReseat: (rider) => {
       rider.isSneaking = true;
     },
   });
-  assert.ok(world.tick <= detachedAt + 8, "still inside the retention window");
+  assert.ok(world.tick <= landed + 8, "still inside the retention window");
   assert.ok(!world.truck.seated.includes(driver), "Sneak is a deliberate exit even while the window is open");
+});
+
+// A truck with both seats taken that has just landed after a drop of `height`, with the engine's motion.
+function landedTogether(height) {
+  const { world, driver, passenger } = twoSeats();
+  world.step(() => world.truck.moveTo({ y: GROUND_Y + height }));
+  fallFromRest(world, height);
+  return { world, driver, passenger, landed: world.tick };
+}
+
+test("after a step down of 1 or 2 blocks, a rider who leaves is let go from the landing on", () => {
+  for (const height of [1, 2]) {
+    for (const after of [1, 2, 8]) {
+      const { world, driver, landed } = landedTogether(height);
+      while (world.tick < landed + after - 1) world.step();
+      world.step(() => world.truck.detach(driver));
+      for (let i = 0; i < 12; i++) world.step();
+      assert.deepEqual(seatOrder(world), ["passenger"], `${height}-block step, left ${after} ticks after landing: stays out`);
+      assert.equal(world.input.protectedRiders.has("driver"), false, "and no longer protected");
+    }
+  }
+});
+
+test("a rider seen to have left on the very tick a small step ends is let go", () => {
+  const { world, driver } = twoSeats();
+  world.step(() => world.truck.moveTo({ y: GROUND_Y + 1 }));
+  for (const [y, vy] of [[0.88, -0.12], [0.66, -0.22], [0.32, -0.34]]) {
+    world.step(() => world.truck.moveTo({ y: GROUND_Y + y }, { velocity: { y: vy }, isOnGround: false }));
+  }
+  world.step(() => {
+    world.truck.moveTo({ y: GROUND_Y }, { velocity: { y: 0 }, isOnGround: true });
+    world.truck.detach(driver);
+  });
+  assert.deepEqual(seatOrder(world), ["passenger"]);
+});
+
+test("driving down a step the truck never leaves the ground on does not undo an exit", () => {
+  const { world, driver } = twoSeats();
+  world.step(() => world.truck.moveTo({ y: GROUND_Y + 1 }));
+  world.step(() => {
+    world.truck.moveTo({ y: GROUND_Y + 0.5 }, { velocity: { y: -0.5 }, isOnGround: true });
+    world.truck.detach(driver);
+  });
+  assert.deepEqual(seatOrder(world), ["passenger"]);
+});
+
+test("after a 3-block drop exits are undone for 8 ticks from the landing, however often a rider leaves", () => {
+  const { world, passenger, landed } = landedTogether(3);
+  for (const after of [1, 4, 8]) {
+    while (world.tick < landed + after - 1) world.step();
+    world.step(() => world.truck.detach(passenger));
+    assert.deepEqual(seatOrder(world), ["driver", "passenger"], `left ${after} ticks after landing: put back`);
+  }
+  world.step(() => world.truck.detach(passenger));
+  assert.deepEqual(seatOrder(world), ["driver"], "left 9 ticks after landing: let go");
+});
+
+test("a small step right after a 3-block landing does not cut its 8 ticks short", () => {
+  const { world, driver, landed } = landedTogether(4);
+  world.step(() => world.truck.moveTo({ y: GROUND_Y - 0.5 }, { velocity: { y: -0.5 }, isOnGround: true }));
+  world.step(() => world.truck.detach(driver));
+  world.step();
+  assert.deepEqual(seatOrder(world), ["driver", "passenger"], "left 2 ticks after the 4-block landing");
+  while (world.tick < landed + 8) world.step();
+  world.step(() => world.truck.detach(driver));
+  assert.deepEqual(seatOrder(world), ["passenger"], "left 9 ticks after it");
+});
+
+test("one rider's repeated exits do not hold up the other's", () => {
+  const { world, driver, passenger, landed } = landedTogether(3);
+  for (const after of [2, 5, 8]) {
+    while (world.tick < landed + after - 1) world.step();
+    world.step(() => world.truck.detach(passenger));
+  }
+  world.step(() => world.truck.detach(driver));
+  assert.deepEqual(seatOrder(world), ["passenger"], "the driver leaves 9 ticks after landing");
+});
+
+test("a rider who leaves in the air is put back until the landing, even on a small step", () => {
+  const { world, driver } = twoSeats();
+  world.step(() => world.truck.moveTo({ y: GROUND_Y + 2 }));
+  for (const [y, vy] of [[1.88, -0.12], [1.66, -0.22], [1.32, -0.34]]) {
+    world.step(() => world.truck.moveTo({ y: GROUND_Y + y }, { velocity: { y: vy }, isOnGround: false }));
+  }
+  world.step(() => {
+    world.truck.moveTo({ y: GROUND_Y + 0.88 }, { velocity: { y: -0.44 }, isOnGround: false });
+    world.truck.detach(driver);
+  });
+  world.step(() => world.truck.moveTo({ y: GROUND_Y + 0.35 }, { velocity: { y: -0.53 }, isOnGround: false }));
+  assert.deepEqual(seatOrder(world), ["driver", "passenger"]);
 });
 
 test("a rider detached on the tick a fall starts is reseated, protected, and the drop still counts", () => {

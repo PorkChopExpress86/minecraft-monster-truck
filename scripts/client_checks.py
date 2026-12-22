@@ -299,7 +299,7 @@ def sneak_dismounts(ctx):
     riding = ctx.probe("riding")
     if riding != 0:
         raise CheckFailed(f"after Sneak the player is still in seat {riding}")
-    ctx.sleep(1.0)  # an engine detachment would be undone within the 8-tick retention window
+    ctx.sleep(1.0)  # long enough for the add-on to have put the player back, if it were going to
     riding = ctx.probe("riding")
     if riding != 0:
         raise CheckFailed(f"Sneak got the player out, but the add-on put them back in seat {riding}")
@@ -532,6 +532,51 @@ def sneak_after_splash(ctx):
             "onto the land with some in reach")
 
 
+def sneak_after_small_step(ctx):
+    """#58: after a step down of 1 block, Sneak works from the landing on, and pressing it again never resets a wait.
+    The probe cannot see an exit the add-on undoes (it is undone before the probe runs, run 1640da8e), so each press is
+    timed against the landing instead."""
+    bx, by, bz = ctx.base
+    platform = f"{bx - 3} {by} {bz + 1} {bx + 3} {by} {bz + 6}"
+    window = 8  # ticks after a landing in which exits were undone (landing.js RIDER_RETENTION_TICKS)
+
+    def step_down(presses):
+        """Take the floor from under the truck and, once it has landed, press Sneak `presses` times. Returns the seat a
+        second later, and the ticks after the landing by which the first press was over and the longest gap to the next."""
+        for _ in range(6):
+            ctx.run(f"fill {platform} stone", must_succeed=False)
+            ctx.fresh_truck(up=1)
+            ctx.run(f"fill {platform} air")
+            fell = False
+            for _ in range(60):
+                landed = ctx.probe("grounded")
+                fell = fell or landed < 0
+                if fell and landed >= 0:
+                    break
+            else:
+                continue  # the whole fall passed between two looks at it
+            pressed = []
+            for _ in range(presses):
+                ctx.keys.tap(SNEAK_KEY)
+                pressed.append(ctx.probe("grounded"))
+            ctx.sleep(1.0)
+            gap = max((b - a for a, b in zip(pressed, pressed[1:])), default=0)
+            if pressed[0] <= window and gap <= window:
+                return ctx.probe("riding"), pressed[0], gap
+        raise CheckFailed(f"in 6 tries no Sneak came within {window} ticks of the landing and of the one before, "
+                          "so the check proves nothing")
+    try:
+        once_seat, once, _ = step_down(1)
+        again_seat, _, gap = step_down(8)
+    finally:
+        ctx.run("ride @s stop_riding", must_succeed=False)
+        ctx.run(f"fill {platform} air", must_succeed=False)
+    single, repeated = f"one Sneak within {once} ticks of landing from a 1-block step", f"8 presses at most {gap} ticks apart"
+    if once_seat or again_seat:
+        raise CheckFailed(f"{single} left the player in seat {once_seat}, {repeated} in seat {again_seat} (0: out)")
+    return f"{single} got the player out, and so did {repeated}; they stayed out"
+
+
 def _view(ctx, preset, name):
     """A screenshot through a camera preset. The HUD stays: hidden, it is saved with the player and the next run
     cannot open chat (run 7a9d8872); the hotbar covers about 7% of the lower band."""
@@ -596,7 +641,7 @@ def palette_screenshots(ctx):
 CHECKS = {check.__name__: check for check in
           (w_drives, a_turns_left, d_turns_right, s_brakes_and_reverses, space_keeps_rider, sneak_dismounts,
            space_sneak_exits, sneak_exits_afloat, sneak_stays_seated_over_lava, sneak_during_drop,
-           sneak_after_splash, third_person_view,
+           sneak_after_splash, sneak_after_small_step, third_person_view,
            cab_sightline, palette_screenshots)}
 
 
