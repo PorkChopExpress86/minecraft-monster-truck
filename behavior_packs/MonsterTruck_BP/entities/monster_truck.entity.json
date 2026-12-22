@@ -445,7 +445,7 @@
           "player"
         ],
         "controlling_seat": 0,
-        "interact_text": "action.interact.ride.horse",
+        "interact_text": "action.interact.ride.blake:monster_truck",
         "seats": [
           {
             "position": [
