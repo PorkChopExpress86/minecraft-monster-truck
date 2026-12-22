@@ -1,0 +1,13 @@
+# Files octocode leaves out of its search index (.gitignore syntax).
+# Everything in .gitignore is already skipped, so only tracked files belong here.
+
+# Generated truck mesh: thousands of cube coordinates. The script that builds it,
+# scripts/make_truck_geometry.py, stays indexed.
+resource_packs/*/models/entity/*.geo.json
+
+# Design research from before the truck was built; CONTEXT.md, docs/adr/ and the
+# code describe what it does now
+deep-research-report.md
+
+# Lock file
+package-lock.json
