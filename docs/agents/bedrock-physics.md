@@ -59,6 +59,25 @@ Share kept is the next tick's vertical velocity over this tick's, gravity includ
 
 So a single lift out of lava either stalls (peaks +0.66 to +0.78) or launches (+3.26 from a 0.9 lift). Shoreline Step-Up instead sets the vertical velocity every tick until the truck is over the bank (`SHORELINE_LIFT` in `amphibious.js`). Because each tick's move uses the velocity just set, the climb is the same in both liquids: `shoreline_step` measured a bank 2 above the surface climbed 14 ticks after reaching it, peaking +0.08 over the top, in water and in lava.
 
+## Block shapes: what a downward raycast reports
+
+`dimension.getBlockFromRay` straight down, with `includePassableBlocks: false`, against where a truck comes to rest on the same block (runs 7e8b5905 and 5ec988bb, Bedrock 1.26.71.1). Heights are blocks above the block's own floor.
+
+| Block | Raycast | Truck rests at |
+|---|---|---|
+| Short and tall grass, flowers, torch, rail, pressure plate, button, web, vines, crops | passes through | 0 (web 0.78) |
+| Carpet, moss carpet | passes through | 0.0625 |
+| Snow layer, state `height` 0 to 7 | passes through | `height` / 8 |
+| Scaffolding | passes through | 1.0 |
+| Water, lava, seagrass | passes through, with `includeLiquidBlocks: true` too | floats |
+| Bottom slab, bed, closed bottom trapdoor, repeater | 0.5, 0.5625, 0.1825, 0.125 | the same |
+| Farmland and grass path, soul sand | 0.9375, 0.875 | 0.9375 (soul sand not tried) |
+| Composter, cauldron | 0.125, 0.3125 (the hollow) | 1.0 |
+
+- A full block's top reads `faceLocation.y` 0, not 1 (`hitHeight` in `kinematics.js`).
+- A ray that starts inside a block hits that block, with `face` Down and the underside's height.
+- With passable blocks included, a pressure plate reads 0.0625 and a snow layer 1/8 more than the truck rests at.
+
 ## Falling: the first ticks are slow
 
 A truck driven off a ledge loses 0.12, 0.22, 0.34, 0.44, 0.53, 0.63, 0.72 and 0.81 blocks in its first eight ticks of fall, and `isOnGround` reads false from the first of them (run 1dfbe880). It passes the 0.25 blocks/tick that marks a fall only on the third tick, 0.34 blocks below the ledge. `landing.js` therefore measures a drop from the height the truck last stood at (`restY`). `isOnGround` read true for at least one tick on every 1-block step and stair block driven down, at half and at full throttle, so steps do not add up to a drop.

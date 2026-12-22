@@ -1115,6 +1115,47 @@ test("on a slope the pitch settles at the angle between the front and rear axles
   }
 });
 
+// Where a parked truck's pitch settles with one block type in the row under its front axle (z 1), on a flat world.
+function pitchOver(typeId, { states, rear = false, restY = GROUND_Y } = {}) {
+  const world = scene({ truckAt: { x: 0.5, y: restY, z: 0.5 } });
+  for (let x = -3; x <= 3; x++) world.dimension.setBlock(x, GROUND_Y, rear ? -1 : 1, typeId, states);
+  for (let i = 0; i < 40; i++) world.step();
+  return world.truck.properties["blake:pitch_angle"];
+}
+
+test("plants, torches, rails and carpets under an axle do not tilt a truck on flat ground", () => {
+  for (const typeId of ["short_grass", "poppy", "torch", "rail", "white_carpet"]) {
+    assert.equal(pitchOver("minecraft:" + typeId), 0, `${typeId} under the front axle`);
+    assert.equal(pitchOver("minecraft:" + typeId, { rear: true }), 0, `${typeId} under the rear axle`);
+  }
+});
+
+test("a partial block under an axle tilts the truck by its real height", () => {
+  assert.equal(pitchOver("minecraft:tuff_slab", { restY: GROUND_Y + 0.5 }), 13, "a slab: atan(0.5 / 2.25)");
+  assert.equal(pitchOver("minecraft:tuff_slab", { restY: GROUND_Y + 0.5, rear: true }), -13);
+  // The truck rests on snow at 1/8 block per layer above the first (run 5ec988bb).
+  assert.equal(pitchOver("minecraft:snow_layer", { states: { height: 0 } }), 0, "one layer holds nothing up");
+  assert.equal(pitchOver("minecraft:snow_layer", { states: { height: 4 }, restY: GROUND_Y + 0.5 }), 13, "five layers");
+  assert.equal(pitchOver("minecraft:stone", { restY: GROUND_Y + 1 }), 24, "a full block: atan(1 / 2.25)");
+  assert.equal(pitchOver("minecraft:scaffolding", { restY: GROUND_Y + 1 }), 24, "scaffolding holds the truck up");
+});
+
+test("a ceiling just above the truck is not read as ground", () => {
+  const world = scene();
+  for (let x = -3; x <= 3; x++) for (let z = 1; z <= 6; z++) world.dimension.setBlock(x, GROUND_Y + 2, z, "minecraft:stone");
+  for (let i = 0; i < 40; i++) world.step();
+  assert.equal(world.truck.properties["blake:pitch_angle"], 0);
+});
+
+test("with one axle over water level with the ground, a truck on the shore stays level", () => {
+  const world = scene();
+  for (let x = -3; x <= 3; x++) {
+    for (const y of [GROUND_Y - 1, GROUND_Y - 2]) world.dimension.setBlock(x, y, 1, "minecraft:water");
+  }
+  for (let i = 0; i < 40; i++) world.step();
+  assert.equal(world.truck.properties["blake:pitch_angle"], 0);
+});
+
 test("a rider in seat 0 drives and a rider in seat 1 does not", () => {
   const push = (pressing) => {
     const riders = [createFakePlayer({ id: "driver" }), createFakePlayer({ id: "passenger" })];

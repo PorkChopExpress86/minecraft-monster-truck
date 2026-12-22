@@ -137,6 +137,7 @@ def test_pitch_levels_fully_holds_on_ground_misses_and_riders_are_heat_shielded(
 import assert from 'node:assert/strict';
 import { calculateDynamicPitch, sampleGroundHeight } from './behavior_packs/MonsterTruck_BP/scripts/kinematics.js';
 import { shouldShieldRiderFromHeat } from './behavior_packs/MonsterTruck_BP/scripts/amphibious.js';
+import { createFakeDimension } from './tests/js/fake_world.mjs';
 
 // Returning to level on flat ground must reach exactly 0 (whole-degree rounding used to stall at +-2).
 let pitch = -24;
@@ -152,9 +153,13 @@ assert.equal(pitch, 1, "Near the target the pitch still advances one degree per 
 assert.equal(calculateDynamicPitch({ frontHeight: 70, rearHeight: null, currentPitch: 30 }), 30);
 
 // Ground is found up to six blocks below the body on steep stairs; nothing in reach is null.
-const column = solidY => ({ getBlock: ({ y }) => (y <= solidY ? { isAir: false, typeId: "minecraft:stone" } : { isAir: true, typeId: "minecraft:air" }) });
+const column = solidY => {
+  const dimension = createFakeDimension();
+  dimension.setBlock(0, solidY, 0, "minecraft:stone");
+  return dimension;
+};
 assert.equal(sampleGroundHeight(column(54), 0.5, 60, 0.5), 55);
-assert.equal(sampleGroundHeight(column(40), 0.5, 60, 0.5), null);
+assert.equal(sampleGroundHeight(column(53), 0.5, 60, 0.5), null);
 
 // Seated riders take no heat damage; other causes and unseated players are unaffected.
 for (const cause of ["fire", "fireTick", "lava"]) assert.equal(shouldShieldRiderFromHeat(cause, true), true);
