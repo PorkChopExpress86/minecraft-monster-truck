@@ -265,6 +265,14 @@ export function calculateKnockbackImpulse(targetLoc, truckLoc, speed = 0.3) {
   };
 }
 
+// Thrown and fired entities whose id has neither "projectile" nor "arrow" in it. A push meant for a mob throws a
+// snowball passing the truck 39 blocks off its path (run d0c23fe6).
+const PROJECTILES = new Set([
+  "thrown_trident", "snowball", "egg", "ender_pearl", "splash_potion", "lingering_potion", "xp_bottle", "fireball",
+  "small_fireball", "dragon_fireball", "wither_skull", "wither_skull_dangerous", "shulker_bullet", "llama_spit",
+  "fishing_hook", "fireworks_rocket", "eye_of_ender_signal",
+].map((id) => "minecraft:" + id));
+
 export function isProtectedTarget(target, truck) {
   if (!target) return true;
   if (truck && target.id === truck.id) return true;
@@ -274,6 +282,7 @@ export function isProtectedTarget(target, truck) {
   // Vehicles, projectiles, dropped items, xp orbs
   if (
     typeId === "blake:monster_truck" ||
+    PROJECTILES.has(typeId) ||
     typeId.includes("projectile") ||
     typeId.includes("arrow") ||
     typeId === "minecraft:item" ||

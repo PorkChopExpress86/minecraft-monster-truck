@@ -3,6 +3,7 @@
 // stepContact with a fake world. Spec outcomes (CONTEXT.md, ADR-0008, ADR-0009) are hard-coded.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { MinecraftEntityTypes } from "@minecraft/vanilla-data";
 
 import { HEAVY_RAM_MIN_DAMAGE, HEAVY_RAM_SPEED, isProtectedTarget, stepContact } from "../../behavior_packs/MonsterTruck_BP/scripts/contact.js";
 import { createFakeDimension, createFakeEntity, createFakeTruck } from "./fake_world.mjs";
@@ -20,6 +21,31 @@ function scene(targetType = "minecraft:zombie") {
     stepContact(truck, dimension, { location: AT, heading: { x: 0, z: 1 }, speed, moltenUntil, hitCooldowns, holds: new Map(), tick });
   return { truck, target, hitCooldowns, contact };
 }
+
+const PROJECTILES = [
+  "arrow", "breeze_wind_charge_projectile", "dragon_fireball", "egg", "ender_pearl", "eye_of_ender_signal", "fireball",
+  "fireworks_rocket", "fishing_hook", "lingering_potion", "llama_spit", "shulker_bullet", "small_fireball", "snowball",
+  "splash_potion", "thrown_trident", "wind_charge_projectile", "wither_skull", "wither_skull_dangerous", "xp_bottle",
+];
+const VEHICLES = ["boat", "chest_boat", "minecart", "chest_minecart", "command_block_minecart", "hopper_minecart", "tnt_minecart"];
+
+// Tame mobs are told apart by their components, not their type. Dropped items are not in the vanilla type list.
+test("of all the entity types in the game the truck spares projectiles, items, orbs, vehicles and players only", () => {
+  const types = [...Object.values(MinecraftEntityTypes), "minecraft:item"];
+  const spared = types.filter((typeId) => isProtectedTarget({ id: "target", typeId })).map((id) => id.replace("minecraft:", ""));
+  assert.deepEqual(spared.sort(), [...PROJECTILES, ...VEHICLES, "item", "xp_orb", "player"].sort());
+});
+
+test("a molten truck at speed does not push, hurt or burn projectiles, items and orbs, but does a mob", () => {
+  for (const name of [...PROJECTILES, "item", "xp_orb"]) {
+    const { target, contact } = scene("minecraft:" + name);
+    contact(1.1, { moltenUntil: 2000 });
+    assert.deepEqual([target.impulses.length, target.damage.length, target.fire.length], [0, 0, 0], name);
+  }
+  const { target, contact } = scene("minecraft:zombie");
+  contact(1.1, { moltenUntil: 2000 });
+  assert.deepEqual([target.impulses.length, target.damage.length, target.fire.length], [1, 1, 1], "zombie");
+});
 
 test("a hit the engine rejects with damage options still lands as a plain hit", () => {
   const { target, contact } = scene();

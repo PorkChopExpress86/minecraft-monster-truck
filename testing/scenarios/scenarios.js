@@ -1,5 +1,5 @@
 import { Difficulty, Direction, EnchantmentType, GameMode, ItemStack, system, world, EntityDamageCause } from "@minecraft/server";
-import { DRIVING, headingVector } from "../driving.js";
+import { DRIVING, groundRetention, headingVector } from "../driving.js";
 import { findDryLanding } from "../amphibious.js";
 import { calculateTrampleDamage, HEAVY_RAM_MIN_DAMAGE, HEAVY_RAM_SPEED, HIT_COOLDOWN_TICKS, isInContactPerimeter } from "../contact.js";
 import { PITCH_AXLE_SPAN, TRUCK_WIDTH } from "../geometry.js";
@@ -1183,6 +1183,116 @@ async function trample({ dimension, origin, driver, run, spawnPlayer }) {
   return checks;
 }
 
+// The truck leaves projectiles, dropped items and experience orbs alone (#24, #59). Each pass runs twice, without and
+// with the truck, and compares where everything went; a pig in the same place shows the truck was hitting things.
+// The truck is pushed or dropped with nobody in it: a rider would draw the orbs in and pick the item up.
+
+async function spares_projectiles({ dimension, origin, driver, run, spawnPlayer }) {
+  const thrower = spawnPlayer("SimulatedThrower");
+  await wait(10);
+  const spot = (dx, dz) => at(origin, dx, dz, GROUND_Y + 0.2);
+  // The engine does not let a script spawn a trident, so a player throws one from 5 blocks away. It must be drawn
+  // from a hotbar slot: useItem on a loose stack throws nothing (run eba91d97).
+  const throwTrident = async (dx, dz) => {
+    thrower.teleport(at(origin, dx, dz - 5));
+    await wait(3);
+    thrower.lookAtLocation(spot(dx, dz));
+    thrower.setItem(new ItemStack("minecraft:trident", 1), 0, true);
+    await wait(3);
+    thrower.useItemInSlot(0);
+    await wait(20);
+    thrower.stopUsingItem();
+    await wait(12);
+    const [trident] = dimension.getEntities({ type: "minecraft:thrown_trident" });
+    if (!trident) throw new Error("the simulated player threw no trident");
+    return trident;
+  };
+
+  const pass = async (kind, withTruck) => {
+    park(driver, origin);
+    resetArena(dimension, origin);
+    const landing = kind === "land";
+    // Lying on the ground: within the tires' reach on the drive, within the Crush Stomp radius for the landing.
+    const lane = landing ? [[1.6, 20], [1.6, 21], [-1.6, 20], [-1.6, 21]] : [[1.6, 20], [1.6, 23], [-1.6, 20], [-1.6, 23]];
+    const things = {};
+    things.thrown_trident = await throwTrident(...lane[0]);
+    park(thrower, origin);
+    things.arrow = dimension.spawnEntity("minecraft:arrow", spot(...lane[1]));
+    things.item = dimension.spawnItem(new ItemStack("minecraft:diamond", 1), spot(...lane[2]));
+    things.xp_orb = dimension.spawnEntity("minecraft:xp_orb", spot(...lane[3]));
+    things.item.clearVelocity();
+    things.xp_orb.clearVelocity();
+    const pig = withTruck ? dimension.spawnEntity("minecraft:pig", at(origin, landing ? 0.5 : 1.5, landing ? 22.3 : 26)) : undefined;
+    pig?.addEffect("slowness", 400, { amplifier: 255, showParticles: false });
+    await wait(30);
+    const before = Object.fromEntries(Object.entries(things).map(([name, e]) => [name, e.isValid ? { ...e.location } : undefined]));
+    for (const [name, location] of Object.entries(before)) if (!location) throw new Error(`${kind}: the ${name} was gone before the pass`);
+    const truck = withTruck ? spawnTruck(dimension, run, landing ? at(origin, 0, 20, GROUND_Y + 4) : at(origin, 0, 12)) : undefined;
+    const paths = {};
+    const reached = new Set();
+    const inReach = location => (landing
+      ? horizontal(location, truck.location) < CRUSH_STOMP_RADIUS
+      : isInContactPerimeter(location, truck.location, { x: 0, z: 1 }));
+    const hits = await recordTruckHits(async () => {
+      for (let tick = 0; tick < 30; tick++) {
+        // In flight beside the truck as it goes by or lands.
+        if (tick === (landing ? 5 : 3)) {
+          const ball = dimension.spawnEntity("minecraft:snowball", at(origin, landing ? -1 : 1.6, landing ? 22 : 18, GROUND_Y + 0.8));
+          ball.clearVelocity();
+          ball.applyImpulse({ x: 0, y: 0.35, z: 0 });
+          things.snowball = ball;
+        }
+        if (truck && !landing) truck.applyImpulse({ x: 0, y: 0, z: 1 / groundRetention("minecraft:grass_block") - truck.getVelocity().z });
+        await wait(1);
+        for (const [name, e] of Object.entries(things)) {
+          (paths[name] ??= []).push(e.isValid ? { ...e.location } : undefined);
+          if (truck && e.isValid && inReach(e.location)) reached.add(name);
+        }
+      }
+    });
+    const result = { before, paths, hits, trident: things.thrown_trident, pigHit: pig && hits.some(hit => hit.target.id === pig.id) };
+    if (truck && (landing ? truck.location.y > GROUND_Y + 0.1 : truck.location.z - origin.z < 30)) throw new Error(`${kind}: the truck did not complete the pass (${JSON.stringify(truck.location)})`);
+    const missed = Object.keys(things).filter(name => truck && !reached.has(name));
+    if (missed.length) throw new Error(`${kind}: ${missed.join(", ")} never came within the truck's reach, so sparing it proves nothing`);
+    truck?.remove();
+    return result;
+  };
+
+  const apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  const checks = [];
+  const touched = [];
+  for (const [kind, label] of [["drive", "driven past at 1 block/tick"], ["land", "landed beside from 4 blocks"]]) {
+    const alone = await pass(kind, false);
+    const beside = await pass(kind, true);
+    if (!beside.pigHit) throw new Error(`${label}: the pig in the same place was not hit, so sparing the rest proves nothing`);
+    const strays = [];
+    for (const name of Object.keys(alone.paths)) {
+      // Each thing's movement from where it lay (or was tossed), tick by tick, against the pass without a truck.
+      const moves = ({ before, paths }) => paths[name].map(p => p && apart(p, before[name] ?? paths[name][0]));
+      const [a, b] = [moves(alone), moves(beside)];
+      const stray = Math.max(0, ...a.map((move, i) => (move === undefined || b[i] === undefined ? 0 : Math.abs(move - b[i]))));
+      strays.push(`${name} ${stray.toFixed(2)}`);
+      if (stray > 0.3) touched.push(`${label}: ${name} pushed ${stray.toFixed(2)} blocks off`);
+      const lost = a.findIndex((move, i) => move !== undefined && b[i] === undefined);
+      if (lost >= 0) touched.push(`${label}: ${name} gone ${lost} ticks into the pass`);
+    }
+    const hurt = beside.hits.filter(hit => hit.typeId !== "minecraft:pig").map(hit => `${hit.typeId} ${hit.damage}`);
+    if (hurt.length) touched.push(`${label}: hurt ${hurt.join(", ")}`);
+    checks.push(`${label}: a pig is hit; blocks moved because of the truck: ${strays.join(", ")}`);
+    if (beside.trident.isValid) {
+      thrower.teleport(beside.trident.location);
+      await wait(10);
+      const inventory = thrower.getComponent("minecraft:inventory").container;
+      const slots = Array.from({ length: inventory.size }, (_, i) => inventory.getItem(i)?.typeId);
+      if (!slots.includes("minecraft:trident")) touched.push(`${label}: the trident could not be picked up again`);
+      else checks.push(`${label}: the trident can be picked up afterwards`);
+      inventory.clearAll();
+    }
+  }
+  if (touched.length) throw new Error(`${touched.join("; ")} | ${checks.join(" | ")}`);
+  return checks;
+}
+
 // A fresh truck at truckZ facing +Z with the driver aboard, and a fresh mob at mobAt that keeps still.
 // boost gives the mob 100 more health, to outlive hits that would kill it; ground replaces the grass.
 async function truckAndMob({ dimension, origin, driver, run }, typeId, truckZ, mobAt, { boost = false, ground } = {}) {
@@ -2115,7 +2225,7 @@ async function kill_command({ dimension, origin, driver, run }) {
 
 export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
-  flotation_water, flotation_lava, trample, heavy_collision, demolition, road_surface, foliage_shearing,
+  flotation_water, flotation_lava, trample, spares_projectiles, heavy_collision, demolition, road_surface, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, shoreline_uneven_water, shoreline_uneven_lava, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
   kill_command,
