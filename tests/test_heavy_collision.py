@@ -15,6 +15,7 @@ def test_heavy_collision_contracts():
     script = r'''
 import assert from 'node:assert/strict';
 import {
+  HEAVY_RAM_MIN_DAMAGE,
   HEAVY_RAM_SPEED,
   isHeavyEntity,
   resolveHeavyCollision
@@ -27,14 +28,14 @@ assert.ok(!isHeavyEntity({ typeId: "minecraft:zombie" }));
 assert.ok(!isHeavyEntity({ typeId: "minecraft:skeleton" }));
 assert.ok(!isHeavyEntity({ typeId: "minecraft:pig" }));
 
-// 2. Low-to-medium speed collision (stops truck dead, no target shove)
+// 2. At or below HEAVY_RAM_SPEED the hit is no ram
 const lowSpeedResult = resolveHeavyCollision(HEAVY_RAM_SPEED, { x: 1, z: 0 });
-assert.equal(lowSpeedResult.truckHalted, true, "Low speed collision should halt the truck");
+assert.equal(lowSpeedResult.rams, false, "Low speed collision should not push through");
 
 // 3. Top-speed collision (shoves target, applies deceleration penalty, heavy damage)
 const topSpeedResult = resolveHeavyCollision(HEAVY_RAM_SPEED + 0.01, { x: 1, z: 0 });
-assert.equal(topSpeedResult.truckHalted, false, "Top speed collision should push through");
-assert.ok(topSpeedResult.damage >= 50, "Top speed ramming should deal heavy damage");
+assert.equal(topSpeedResult.rams, true, "Top speed collision should push through");
+assert.ok(topSpeedResult.damage >= HEAVY_RAM_MIN_DAMAGE, "Top speed ramming should deal heavy damage");
 assert.ok(topSpeedResult.targetImpulse.x > 0, "Target impulse should be in forward direction");
 assert.ok(topSpeedResult.truckPenaltyImpulse.x < 0, "Truck penalty impulse should be backward");
 '''

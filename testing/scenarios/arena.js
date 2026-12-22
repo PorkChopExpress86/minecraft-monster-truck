@@ -13,14 +13,16 @@ export function fill(dimension, from, to, block) {
   dimension.runCommand(`fill ${a} ${b} ${block}`);
 }
 
-// Restore the arena to flat ground and remove everything but players.
+// Restore the arena to flat ground and remove everything but players. Every fill ends inside the ticking
+// area (z + 79): one that reaches past it changes nothing at all while the driver is parked, and an ice floor
+// outlived the reset that way (run d71d3d74).
 export function resetArena(dimension, origin) {
   const x = Math.floor(origin.x);
   const z = Math.floor(origin.z);
   fill(dimension, { x: x - 12, y: -60, z: z - 6 }, { x: x + 12, y: -40, z: z + 40 }, "air");
-  fill(dimension, { x: x - 12, y: -60, z: z + 41 }, { x: x + 12, y: -40, z: z + 80 }, "air");
-  fill(dimension, { x: x - 12, y: -63, z: z - 6 }, { x: x + 12, y: -62, z: z + 80 }, "dirt");
-  fill(dimension, { x: x - 12, y: -61, z: z - 6 }, { x: x + 12, y: -61, z: z + 80 }, "grass_block");
+  fill(dimension, { x: x - 12, y: -60, z: z + 41 }, { x: x + 12, y: -40, z: z + 79 }, "air");
+  fill(dimension, { x: x - 12, y: -63, z: z - 6 }, { x: x + 12, y: -62, z: z + 79 }, "dirt");
+  fill(dimension, { x: x - 12, y: -61, z: z - 6 }, { x: x + 12, y: -61, z: z + 79 }, "grass_block");
   for (const entity of dimension.getEntities({ location: origin, maxDistance: 120 })) {
     if (entity.typeId !== "minecraft:player") entity.remove();
   }

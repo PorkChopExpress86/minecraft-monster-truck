@@ -1,10 +1,10 @@
 // Behaviour tests for contact.js: what the truck's tires and bumper do to the entities they
 // touch (Tire Trample, Molten Tire Trample, heavy collisions, the hit cooldown), driven through
-// stepContact with a fake world. Spec outcomes (CONTEXT.md, ADR-0008) are hard-coded.
+// stepContact with a fake world. Spec outcomes (CONTEXT.md, ADR-0008, ADR-0009) are hard-coded.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { HEAVY_RAM_SPEED, isProtectedTarget, stepContact } from "../../behavior_packs/MonsterTruck_BP/scripts/contact.js";
+import { HEAVY_RAM_MIN_DAMAGE, HEAVY_RAM_SPEED, isProtectedTarget, stepContact } from "../../behavior_packs/MonsterTruck_BP/scripts/contact.js";
 import { createFakeDimension, createFakeEntity, createFakeTruck } from "./fake_world.mjs";
 
 const AT = { x: 0.5, y: 61, z: 0.5 };
@@ -36,9 +36,18 @@ test("a heavy entity hit at HEAVY_RAM_SPEED or less stops the truck dead", () =>
   const { truck, target, contact } = scene("minecraft:iron_golem");
   contact(HEAVY_RAM_SPEED);
   assert.equal(truck.cleared, 1, "the truck's velocity is cleared");
-  assert.equal(truck.impulses.length, 1);
-  assert.ok(truck.impulses[0].z < 0, "and nudged back off the golem");
+  assert.equal(truck.impulses.length, 0, "nothing sets it moving again");
   assert.equal(target.impulses.length, 0, "the golem is not shoved");
+  assert.equal(target.damage.length, 1);
+});
+
+test("a heavy entity whose health cannot be read still halts the truck and takes the hit", () => {
+  const { truck, target, contact } = scene("minecraft:iron_golem");
+  target.getComponent = (id) => {
+    if (id === "minecraft:health") throw new Error("health is not readable");
+  };
+  assert.equal(contact(HEAVY_RAM_SPEED), true, "halted");
+  assert.equal(truck.cleared, 1);
   assert.equal(target.damage.length, 1);
 });
 
@@ -48,7 +57,7 @@ test("a heavy entity hit above HEAVY_RAM_SPEED is shoved through with heavy dama
   assert.equal(truck.cleared, 0);
   assert.ok(target.impulses[0].z > 0, "the target is shoved forward");
   assert.ok(truck.impulses[0].z < 0, "the truck loses some speed");
-  assert.ok(target.damage[0].amount >= 50);
+  assert.ok(target.damage[0].amount >= HEAVY_RAM_MIN_DAMAGE);
   assert.equal(target.damage[0].options.cause, "entityAttack");
   assert.equal(target.damage[0].options.damagingEntity, truck);
 });

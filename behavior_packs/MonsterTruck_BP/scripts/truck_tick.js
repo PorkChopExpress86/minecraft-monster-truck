@@ -17,7 +17,7 @@ import {
 } from "./amphibious.js";
 import { createDrivingState, groundRetention, headingVector, stepDriving } from "./driving.js";
 import { AXLE_OFFSET } from "./geometry.js";
-import { MOLTEN_TIRE_TICKS, refusedGears, stepContact } from "./contact.js";
+import { MOLTEN_TIRE_TICKS, refusedGears, releaseHolds, stepContact } from "./contact.js";
 import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
 
 /**
@@ -263,20 +263,18 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
   const wheelsDown = inLiquid || onGround || steppingAshore;
   const lastMotion = headingVector(state.driving.yaw + state.driving.slip);
   const wasMoving = state.driving.speed !== 0;
+  releaseHolds(state.holds, { location: loc, dimensionId: dimension.id });
   const drive = stepDriving(state.driving, driverControls, {
     grounded: wheelsDown,
     // Afloat, a bank is climbed by Shoreline Step-Up, so keep pushing rather than stopping.
     measuredSpeed: wasMoving && !inLiquid ? dx * lastMotion.x + dz * lastMotion.z : undefined,
-    refused: refusedGears(state.holds, {
-      location: loc,
-      dimensionId: dimension.id,
-      facing: headingVector(state.driving.yaw)
-    })
+    refused: refusedGears(state.holds, headingVector(state.driving.yaw))
   });
   state.driving = drive.state;
-  if (wheelsDown && (wasMoving || drive.state.speed !== 0 || driverControls.handbrake)) {
-    // Replace the engine's horizontal velocity with the driven one. The engine applies ground
-    // friction or liquid drag before moving the truck, so ask for what survives it.
+  if (wheelsDown && (wasMoving || drive.state.speed !== 0 || drive.gearRefused || driverControls.handbrake)) {
+    // Replace the engine's horizontal velocity with the driven one: none while the pressed gear is refused,
+    // so a bump cannot slide a held truck, not even on ice. The engine applies ground friction or liquid
+    // drag before moving the truck, so ask for what survives it.
     let retention = inLava ? LIQUID_DRAG_RETENTION.lava : inWater ? LIQUID_DRAG_RETENTION.water : undefined;
     if (retention === undefined && !onGround) {
       retention = AIR_DRAG_RETENTION;

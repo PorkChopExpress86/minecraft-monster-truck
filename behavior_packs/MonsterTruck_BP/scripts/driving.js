@@ -68,7 +68,8 @@ export function createDrivingState(yaw = 0) {
  * grounded: wheels on ground or floating (no control while airborne).
  * measuredSpeed: signed distance actually covered along the motion direction last tick.
  * refused: gears that must not drive the truck this tick; its speed in a refused gear is zero.
- * Returns the next state plus the planar velocity the truck should move with this tick.
+ * Returns the next state, the planar velocity the truck should move with this tick, and whether the
+ * pressed gear was refused, which holds the truck still.
  * @param {{ speed: number, yaw: number, steer: number, slip: number, sliding: boolean }} state
  * @param {{ forward?: number, strafe?: number, handbrake?: boolean }} [input]
  * @param {{ grounded?: boolean, measuredSpeed?: number, refused?: { forward: boolean, reverse: boolean }, config?: typeof DRIVING }} [options]
@@ -80,6 +81,7 @@ export function stepDriving(state, { forward = 0, strafe = 0, handbrake = false 
   config = DRIVING,
 } = {}) {
   let { speed, yaw, steer, slip, sliding } = state;
+  let gearRefused = false;
 
   // Front wheels turn toward the A/D target and spring back to center when released.
   const steerTarget = -Math.sign(strafe * LEFT_INPUT_SIGN) * Math.min(1, Math.abs(strafe)) * MAX_STEER_DEGREES;
@@ -104,7 +106,10 @@ export function stepDriving(state, { forward = 0, strafe = 0, handbrake = false 
     } else {
       speed = approach(speed, 0, config.coastDeceleration);
     }
-    if ((speed > 0 && refused.forward) || (speed < 0 && refused.reverse)) speed = 0;
+    if ((speed > 0 && refused.forward) || (speed < 0 && refused.reverse)) {
+      speed = 0;
+      gearRefused = true;
+    }
 
     // Bicycle model: the truck turns only while rolling, in a wider arc at speed. Reversing
     // with the wheels turned swings the nose the other way, as in a real car.
@@ -135,5 +140,6 @@ export function stepDriving(state, { forward = 0, strafe = 0, handbrake = false 
   return {
     state: { speed, yaw, steer, slip, sliding },
     velocity: { x: motion.x * speed, z: motion.z * speed },
+    gearRefused,
   };
 }

@@ -13,6 +13,8 @@ Each tick the engine scales an entity's velocity by a retention factor, then mov
 | Lava | 0.72 | Velocity 1.1 moved it 0.79 blocks/tick |
 | Air | 0.91 | Used while a Shoreline Step-Up lifts the truck |
 
+On ice the engine does not apply the modifier: a truck left to slide kept 0.89 of its velocity each tick (0.05 to 0.015 in 10 ticks; 0.91 × 0.98 = 0.892), and one driven at 0.275 covered 0.248 (run 351b82e0). `groundRetention` still multiplies by it and caps the product at 1, so a driven truck covers about 0.9 of its speed on ice.
+
 The truck's `minecraft:movement` value of 0.55 is an engine attribute, not blocks/tick. Engine-driven, the truck covered 1.06–1.12 blocks/tick.
 
 ## Collisions zero the velocity into a face
@@ -26,6 +28,23 @@ A mob hit again within its immunity window (about 10 ticks) takes, and reports i
 ## Knockback shows on the next move
 
 An impulse applied to a mob (Tire Trample knockback) is not visible in `getVelocity()` from the same tick's `entityHurt` after-event, which reads zero. Measure knockback as the mob's displacement over the following ticks, as `trample` does.
+
+## Heavy mobs: knockback resistance and width
+
+Scripts cannot read an entity's knockback resistance: `getComponent("minecraft:knockback_resistance")` is undefined on an iron golem, warden, ender dragon, creaking, happy ghast, armor stand, ravager and pig, and `getComponents()` does not list it (run f8ee3642, `@minecraft/server` 2.11.0-beta; the 2.10.0 typings do not have it either). `contact.js` therefore names its heavy mobs, and a full-resistance mob from another pack cannot be detected.
+
+The vanilla definitions (`behavior_packs/vanilla*/__brarchive/entities.brarchive` in `bedrock-server-1.26.52.3.zip`, the newest version of each entity) give a `minecraft:knockback_resistance` value of 1 or more to six entities:
+
+| Entity | Value | `minecraft:collision_box` width | Heavy in `contact.js` |
+|---|---|---|---|
+| `iron_golem` | 1.0 | 1.4 | yes |
+| `warden` | 1.0 | 0.9 | yes |
+| `ender_dragon` | 100 | 13 | no: a boss; its handling is not decided |
+| `creaking` | 1 only while immobile, else 0 | 0.9 | no: full resistance only in that state |
+| `happy_ghast` | 1.0 only while immobile, else 0 | 4.0 | no: spared from contact, because it has `minecraft:is_tamed` |
+| `armor_stand` | 1.0 | 0.5 | no: not a mob |
+
+The next highest is the ravager's 0.75. `getAABB().extent` read half of each width in the table (run f8ee3642).
 
 ## Vertical lifts: the move uses the set velocity, then drag
 
