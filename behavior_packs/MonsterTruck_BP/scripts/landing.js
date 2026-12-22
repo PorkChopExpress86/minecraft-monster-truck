@@ -4,7 +4,7 @@
 // truck state; main.js's entityHurt handler asks absorbsFallDamage. Must not import
 // @minecraft/server, so node can load it.
 import { findDryLanding } from "./amphibious.js";
-import { isLiquidBlock } from "./block_shape.js";
+import { isDryFloor } from "./block_shape.js";
 import { damageEntity, isProtectedTarget } from "./contact.js";
 
 export const PNEUMATIC_VENT_SOUND = "random.fizz";
@@ -116,10 +116,9 @@ export function findDoorLanding(dimension, loc, facing, isPassenger = false) {
 
       for (const y of [cy, cy + 1, cy - 1, cy - 2]) {
         try {
-          const below = dimension.getBlock({ x: bx, y: y - 1, z: bz });
           const feet = dimension.getBlock({ x: bx, y: y, z: bz });
           const head = dimension.getBlock({ x: bx, y: y + 1, z: bz });
-          if (below && !below.isAir && !isLiquidBlock(below.typeId) && (!feet || feet.isAir) && (!head || head.isAir)) {
+          if (isDryFloor(dimension, bx, y - 1, bz) && (!feet || feet.isAir) && (!head || head.isAir)) {
             return { x: targetX, y, z: targetZ };
           }
         } catch {}

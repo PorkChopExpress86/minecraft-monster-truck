@@ -275,6 +275,25 @@ test("a small step right after a 3-block landing does not cut its 8 ticks short"
   assert.deepEqual(seatOrder(world), ["passenger"], "left 9 ticks after it");
 });
 
+test("a rider let go after a small step is not pulled back by the next step", () => {
+  const { world, driver } = landedTogether(1);
+  world.step(() => world.truck.detach(driver));
+  fallFromRest(world, 1);
+  world.step();
+  assert.deepEqual(seatOrder(world), ["passenger"]);
+});
+
+test("a second fall that begins within 8 ticks of a landing protects the riders until it lands", () => {
+  const { world } = landedTogether(4);
+  const top = world.truck.location.y;
+  for (let i = 1; i <= 12; i++) {
+    world.step(() => world.truck.moveTo({ y: top - i * 0.6 }, { velocity: { y: -0.6 }, isOnGround: false }));
+    for (const rider of ["driver", "passenger"]) assert.ok(world.input.protectedRiders.has(rider), `${rider}, ${i} ticks into the fall`);
+  }
+  world.step(() => world.truck.moveTo({ y: top - 7.5 }, { velocity: { y: 0 }, isOnGround: true }));
+  assert.equal(world.input.protectedRiders.size, 2, "on the second landing");
+});
+
 test("one rider's repeated exits do not hold up the other's", () => {
   const { world, driver, passenger, landed } = landedTogether(3);
   for (const after of [2, 5, 8]) {
@@ -463,6 +482,27 @@ test("a drop into deep water or lava is over once the truck floats: a rider who 
     for (let i = 0; i < 3; i++) world.step();
     assert.ok(!world.truck.seated.includes(driver), `${liquid}: stays out`);
     assert.deepEqual(driver.teleports.map((t) => t.location), [{ x: 3.5, y: GROUND_Y, z: 0.5 }], `${liquid}: set down on the dry land`);
+  }
+});
+
+test("underwater plants, bubble columns and waterlogged blocks are water: the truck floats, drives and lets a rider out", () => {
+  // Each reads as its own block type, not as water, and a truck floats in it off the ground (run a2471823).
+  for (const [block, waterlogged] of [["seagrass"], ["kelp"], ["bubble_column"], ["coral_fan", true]]) {
+    const driver = createFakePlayer({ id: "driver" });
+    const { world } = splash({ height: 3, riders: [driver] });
+    for (const y of [1, 2, 3]) world.dimension.fillLayer(GROUND_Y - y, `minecraft:${block}`, 0, 0, 12);
+    if (waterlogged) {
+      const { getBlock } = world.dimension;
+      world.dimension.getBlock = (at) => Object.assign(getBlock(at), { isWaterlogged: getBlock(at).typeId === `minecraft:${block}` });
+    }
+    world.step(() => world.truck.moveTo({ y: GROUND_Y - 0.5 }, { velocity: { y: 0 } }));
+    world.step(() => world.truck.moveTo({}, { velocity: { y: 0 } }));
+    assert.ok(drivesWhenPressing(world, "driver"), `${block}: W drives the truck`);
+    world.input.driverInput = fixedInput();
+    world.step(() => world.truck.detach(driver));
+    for (let i = 0; i < 3; i++) world.step();
+    assert.ok(!world.truck.seated.includes(driver), `${block}: the driver gets out`);
+    assert.equal(driver.teleports.length, 0, `${block} is not dry land`);
   }
 });
 
@@ -1487,23 +1527,27 @@ test("the truck owns its yaw and shows steering and pitch on its properties", ()
 });
 
 // The wheel speed the client is sent, in degrees a tick: one turn of the 12.5 px tire covers 4.9 blocks, capped at 36
-// (#56). The fake engine moves the truck exactly as far as it is driven, unless `held` keeps it in place.
-function wheelsWhile({ controls, speed = 0, ticks = 1, held = false, isOnGround = true, liquid }) {
+// (#56). The fake engine moves the truck exactly as far as it is driven, along its yaw unless `towards` says otherwise,
+// unless `held` keeps it in place.
+function wheelsWhile({ controls, speed = 0, ticks = 1, held = false, isOnGround = true, liquid, yaw = 0, towards = yaw }) {
   const driver = createFakePlayer({ id: "driver" });
   const world = scene({ riders: [driver], isOnGround, driverInput: fixedInput(controls) });
+  world.truck.rotation = { x: 0, y: yaw };
+  const [x, z] = [-Math.sin(towards * Math.PI / 180), Math.cos(towards * Math.PI / 180)];
   if (liquid) world.dimension.fillLayer(GROUND_Y, liquid, 0, 0, 12);
   world.step();
   world.state.driving = { ...world.state.driving, speed };
   for (let i = 0; i < ticks; i++) {
     const { speed: v } = world.state.driving;
-    world.step(() => held || world.truck.moveTo({ z: world.truck.location.z + v }, { velocity: { z: v } }));
+    const at = world.truck.location;
+    world.step(() => held || world.truck.moveTo({ x: at.x + v * x, z: at.z + v * z }, { velocity: { x: v * x, z: v * z } }));
   }
   const { "blake:wheel_speed": rolls, "blake:wheels_locked": locked } = world.truck.properties;
   return { rolls, locked };
 }
 
 test("the wheels turn with the truck: forward, in reverse, no faster than the cap, and not at rest", () => {
-  // 0.2 blocks a tick, less one tick of coasting, is about 14 degrees; top speed (1.1) would be 81.
+  // 0.2 blocks a tick is 14.7 degrees; top speed (1.1) would be 81.
   const { rolls } = wheelsWhile({ controls: { forward: 0.2 / DRIVING.topSpeed }, speed: 0.2 });
   assert.equal(rolls, 15);
   assert.deepEqual(wheelsWhile({ controls: { forward: 1 }, speed: DRIVING.topSpeed }), { rolls: 36, locked: false });
@@ -1511,10 +1555,22 @@ test("the wheels turn with the truck: forward, in reverse, no faster than the ca
   assert.deepEqual(wheelsWhile({ controls: {} }), { rolls: 0, locked: false });
 });
 
+test("the wheels turn the same way whichever way the truck faces", () => {
+  for (const yaw of [0, 90, 180, -90, 45]) {
+    assert.equal(wheelsWhile({ controls: { forward: 1 }, speed: 0.4, yaw }).rolls, 29, `forward, yaw ${yaw}`);
+    assert.equal(wheelsWhile({ controls: { forward: -1 }, speed: -0.37, yaw }).rolls, -27, `reverse, yaw ${yaw}`);
+  }
+});
+
+test("sliding sideways does not turn the wheels", () => {
+  assert.equal(wheelsWhile({ controls: { handbrake: true }, speed: 0.5, towards: 90 }).rolls, 0);
+});
+
 test("Space at speed locks the rear wheels while the truck still rolls", () => {
   const { rolls, locked } = wheelsWhile({ controls: { handbrake: true }, speed: DRIVING.topSpeed });
   assert.equal(locked, true);
   assert.equal(rolls, 36);
+  assert.equal(wheelsWhile({ controls: { handbrake: true }, speed: 0.5, isOnGround: false, liquid: "minecraft:water" }).locked, true, "afloat too");
 });
 
 test("in the air Space locks nothing, as it brakes nothing", () => {

@@ -15,7 +15,7 @@ import {
   SHORELINE_LIFT,
   shorelineLiftVelocity
 } from "./amphibious.js";
-import { isLiquidBlock } from "./block_shape.js";
+import { liquidIn } from "./block_shape.js";
 import { createDrivingState, groundRetention, headingVector, stepDriving } from "./driving.js";
 import { AXLE_OFFSET, MAX_WHEEL_SPEED, TRUCK_WIDTH, WHEEL_DEGREES_PER_BLOCK } from "./geometry.js";
 import { MOLTEN_TIRE_TICKS, refusedGears, releaseHolds, stepContact } from "./contact.js";
@@ -61,6 +61,7 @@ import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
  * @typedef {{
  *   typeId: string,
  *   isAir: boolean,
+ *   isWaterlogged?: boolean,
  *   location: Vector3,
  *   permutation: { getState(stateName: string): boolean | number | string | undefined },
  *   setType(blockType: string): void,
@@ -237,11 +238,9 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
   let inLava = false;
   let inWater = false;
   try {
-    const block = dimension.getBlock(loc);
-    if (block) {
-      if (block.typeId === "minecraft:lava" || block.typeId === "minecraft:flowing_lava") inLava = true;
-      if (block.typeId === "minecraft:water" || block.typeId === "minecraft:flowing_water") inWater = true;
-    }
+    const liquid = liquidIn(dimension.getBlock(loc));
+    inLava = liquid === "lava";
+    inWater = liquid === "water";
   } catch {}
 
   // Thermal shielding in lava: extinguish fire ticks on riders
@@ -335,7 +334,7 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
     // is above the truck's own block when it floats deeper.
     let baseY = Math.floor(loc.y);
     try {
-      for (let i = 0; i < 3 && isLiquidBlock(dimension.getBlock({ x: loc.x, y: baseY + 1, z: loc.z })?.typeId); i++) baseY++;
+      for (let i = 0; i < 3 && liquidIn(dimension.getBlock({ x: loc.x, y: baseY + 1, z: loc.z })); i++) baseY++;
     } catch {}
     try {
       const topY = findBankTop(dimension, loc, headingVector(drive.state.yaw), baseY);

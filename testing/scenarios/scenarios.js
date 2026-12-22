@@ -383,16 +383,17 @@ async function handbrake({ dimension, origin, driver, run }) {
 async function wheel_roll({ dimension, origin, driver, run }) {
   const checks = [];
   let truck;
+  let ahead;
   // Drive for `ticks` and return, for each, how far the truck moved ahead, the wheel speed and the lock.
   const watch = async (ticks, controls) => {
     const seen = [];
-    let last = truck.location.z;
+    let last = truck.location;
     await drive(driver, ticks, {
       forward: 0, ...controls,
       onTick: () => {
-        const z = truck.location.z;
-        seen.push({ moved: +(z - last).toFixed(3), roll: truck.getProperty("blake:wheel_speed"), locked: truck.getProperty("blake:wheels_locked") });
-        last = z;
+        const now = truck.location;
+        seen.push({ moved: +((now.x - last.x) * ahead.x + (now.z - last.z) * ahead.z).toFixed(3), roll: truck.getProperty("blake:wheel_speed"), locked: truck.getProperty("blake:wheels_locked") });
+        last = now;
         return false;
       },
     });
@@ -403,13 +404,14 @@ async function wheel_roll({ dimension, origin, driver, run }) {
     if (wrong >= 0) throw new Error(`${label}: wrong on tick ${wrong} of ${JSON.stringify(seen.map(({ moved, roll, locked }) => [moved, roll, locked]))} [moved, wheel speed, locked]`);
   };
   const still = ({ roll }) => roll === 0;
-  const start = async (z, build) => {
+  const start = async (z, build, x = 0, yaw = 0) => {
     truck?.remove();
     await wait(1);
     park(driver, origin);
     resetArena(dimension, origin);
     build?.();
-    truck = spawnTruck(dimension, run, at(origin, 0, z));
+    truck = spawnTruck(dimension, run, at(origin, x, z), yaw);
+    ahead = { x: Math.round(-Math.sin(yaw * Math.PI / 180)), z: Math.round(Math.cos(yaw * Math.PI / 180)) };
     await wait(10);
     await board(driver, truck, 0);
   };
@@ -436,6 +438,16 @@ async function wheel_roll({ dimension, origin, driver, run }) {
   const reversing = (await watch(40, { forward: -1 })).slice(-10);
   expect("S", reversing, ({ moved, roll, locked }) => moved < -0.3 && Math.abs(roll - moved * 73.3) <= 2 && !locked);
   checks.push(`coasting they slowed to 0, free; reversing at ${(-reversing[9].moved).toFixed(2)} blocks/tick they turn ${reversing[9].roll} degrees a tick`);
+
+  for (const [x, yaw, facing] of [[-8, -90, "+X"], [8, 90, "-X"]]) {
+    await start(20, undefined, x, yaw);
+    const onward = (await watch(25, { forward: 0.3 })).slice(-5);
+    expect(`W facing ${facing}`, onward, ({ moved, roll }) => moved > 0.2 && Math.abs(roll - moved * 73.3) <= 2);
+    await watch(20);
+    const back = (await watch(20, { forward: -1 })).slice(-5);
+    expect(`S facing ${facing}`, back, ({ moved, roll }) => moved < -0.2 && Math.abs(roll - moved * 73.3) <= 2);
+    checks.push(`facing ${facing}: ${onward[4].roll} degrees a tick under W, ${back[4].roll} under S`);
+  }
 
   await start(2, () => fill(dimension, at(origin, -4, 12), at(origin, 4, 12, GROUND_Y + 3), "stone"));
   const blocked = (await watch(60, { forward: 1 })).slice(-20);
@@ -925,6 +937,7 @@ async function liquid_drop(context, liquid) {
     { label: "off a 1-block bank", bank: 1 },
     { label: "off a 2-block bank", bank: 2 },
     { label: "dropped from 8 blocks up", up: 8 },
+    { label: "dropped from 8 blocks up, the driver aboard until ashore", up: 8, staysAboard: true },
     { label: "let go partway up a bank 2 above the surface", bank: 0, farBank: 2 },
   ]) {
     try {
@@ -937,7 +950,7 @@ async function liquid_drop(context, liquid) {
   return checks;
 }
 
-async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { label, bank = 0, up = 0, farBank = 0 }) {
+async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { label, bank = 0, up = 0, farBank = 0, staysAboard = false }) {
   const surface = GROUND_Y + 8; // walking level of a shore flush with the liquid
   const farShore = 35;
   park(driver, origin);
@@ -978,12 +991,13 @@ async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { labe
   await drive(driver, 80, { forward: 0, onTick: () => (watch(), false) });
   if (!inLiquid() || Math.abs(truck.getVelocity().y) > 0.1) throw new Error(`the truck does not float still: y ${height().toFixed(2)}, vy ${truck.getVelocity().y.toFixed(2)}`);
   const seen = `fastest fall ${(-fastest).toFixed(2)} blocks/tick, deepest ${deepest.toFixed(2)}, afloat at ${height().toFixed(2)}, isOnGround on ${grounded} of the ticks in the ${liquid}`;
+  if ((bank || up || farBank) && fastest > -0.25) throw new Error(`the truck never fell fast enough for a drop: ${seen}`);
   if (!isAboard()) throw new Error("the driver lost the seat on the way in");
   if (health(driver) !== PLAYER_MAX_HEALTH) throw new Error(`the drop hurt the driver: health ${health(driver)}`);
   const problems = [];
 
   // At a bank land is always in reach; elsewhere there is none until the islet is built.
-  if (!farBank) {
+  if (!farBank && !staysAboard) {
     if (findDryLanding(dimension, truck.location)) throw new Error("dry land is in reach, so this does not show an exit without any");
     rideable.ejectRider(driver);
     await wait(15);
@@ -991,15 +1005,17 @@ async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { labe
   }
   const t = truck.location;
   const islet = [{ x: t.x + 3, y: surface - 1, z: t.z - 1 }, { x: t.x + 4, y: surface - 1, z: t.z + 1 }];
-  fill(dimension, ...islet, "stone");
-  if (!isAboard()) await board(driver, truck, 0, { x: t.x + 3, y: surface, z: t.z });
-  await wait(20);
-  rideable.ejectRider(driver);
-  await wait(15);
-  const p = driver.location;
-  const stands = p.y > surface - 0.1 && !dimension.getBlock({ x: p.x, y: p.y - 0.5, z: p.z })?.isLiquid;
-  if (isAboard() || !stands) problems.push(`with land in reach the driver who left is ${isAboard() ? "back in the seat" : `at y ${(p.y - surface).toFixed(2)}, not on it`}`);
-  if (health(driver) !== PLAYER_MAX_HEALTH) problems.push(`the exits hurt the driver: health ${health(driver)}`);
+  if (!staysAboard) {
+    fill(dimension, ...islet, "stone");
+    if (!isAboard()) await board(driver, truck, 0, { x: t.x + 3, y: surface, z: t.z });
+    await wait(20);
+    rideable.ejectRider(driver);
+    await wait(15);
+    const p = driver.location;
+    const stands = p.y > surface - 0.1 && !dimension.getBlock({ x: p.x, y: p.y - 0.5, z: p.z })?.isLiquid;
+    if (isAboard() || !stands) problems.push(`with land in reach the driver who left is ${isAboard() ? "back in the seat" : `at y ${(p.y - surface).toFixed(2)}, not on it`}`);
+    if (health(driver) !== PLAYER_MAX_HEALTH) problems.push(`the exits hurt the driver: health ${health(driver)}`);
+  }
 
   // Ashore over a level bank between two rows of pigs, in reach of a Crush Stomp and out of the wheels' way.
   if (!farBank) {
@@ -1013,8 +1029,18 @@ async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { labe
         pigs.push(pig);
       }
     }
-    const hits = await recordTruckHits(() => drive(driver, 100, { onTick: () => truck.location.z - origin.z > farShore + 12 }));
+    let nearest; // from the first touch of the bank to a pig
+    const hits = await recordTruckHits(() => drive(driver, 100, {
+      onTick: () => {
+        if (nearest === undefined && truck.isOnGround) nearest = Math.min(...pigs.filter(pig => pig.isValid).map(pig => horizontal(pig.location, truck.location)));
+        return truck.location.z - origin.z > farShore + 12;
+      },
+    }));
     if (truck.location.z - origin.z < farShore + 5) throw new Error(`the truck never got ashore: z ${(truck.location.z - origin.z).toFixed(1)}`);
+    if (!(nearest < CRUSH_STOMP_RADIUS)) throw new Error(`the nearest pig was ${nearest?.toFixed(2)} blocks from where the truck touched down, out of a Crush Stomp's reach`);
+    await wait(10);
+    if (!isAboard()) problems.push("the driver lost the seat on the climb ashore");
+    if (health(driver) !== PLAYER_MAX_HEALTH) problems.push(`the climb ashore hurt the driver: health ${health(driver)}`);
     // Crush Stomp deals contact damage; Tire Trample deals entity-attack damage.
     const crushed = hits.filter(hit => hit.cause === EntityDamageCause.contact).length;
     if (crushed) problems.push(`climbing ashore Crush Stomped ${crushed} pigs`);
@@ -1022,8 +1048,69 @@ async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { labe
   }
   truck.remove();
   if (problems.length) throw new Error(`${problems.join("; ")} (${seen})`);
+  if (staysAboard) return [`${liquid}, ${label}: unhurt, no Crush Stomp ashore (${seen})`];
   return [`${liquid}, ${label}: ${farBank ? "" : liquid === "lava" ? "with no land in reach the driver stayed seated, " : "with no land in reach the driver swam, "}` +
     `with land in reach they stood on it and stayed out, unhurt${farBank ? "" : "; no Crush Stomp ashore"} (${seen})`];
+}
+
+// Water that does not read as water (#50): seagrass, kelp and bubble columns have their own block types, and coral holds
+// water. A truck afloat in each drives, lets its driver out and climbs ashore, as in plain water.
+async function underwater_plants({ dimension, origin, driver, run }) {
+  const checks = [];
+  const problems = [];
+  const surface = GROUND_Y + 2;
+  const bank = 60;
+  for (const plant of ["water", "seagrass", "kelp", "bubble_column", "tube_coral_fan"]) {
+    park(driver, origin);
+    resetArena(dimension, origin);
+    await wait(5);
+    const pool = (from, to, block) => fill(dimension, at(origin, -10, 8, GROUND_Y + from), at(origin, 10, bank - 1, GROUND_Y + to), block);
+    fill(dimension, at(origin, -11, -2, GROUND_Y - 3), at(origin, 11, 76, surface - 1), "stone");
+    pool(-2, -2, plant === "bubble_column" ? "soul_sand" : "dirt");
+    pool(-1, 1, plant === "kelp" ? "kelp" : "water");
+    if (plant === "seagrass" || plant === "tube_coral_fan") {
+      pool(-1, 0, "dirt");
+      pool(1, 1, plant);
+    }
+    if (plant === "tube_coral_fan") {
+      for (let x = -10; x <= 10; x++) for (let z = 8; z < bank; z++) dimension.getBlock(at(origin, x, z, surface - 1)).setWaterlogged(true);
+    }
+    const truck = spawnTruck(dimension, run, at(origin, 0, 2, surface));
+    await wait(10);
+    await board(driver, truck, 0);
+    const rideable = truck.getComponent("minecraft:rideable");
+    const isAboard = () => riders(truck).some(rider => rider?.id === driver.id);
+    const block = () => dimension.getBlock(truck.location)?.typeId;
+    await drive(driver, 60, { forward: 0.6, onTick: () => truck.location.z - origin.z > 13 });
+    let grounded = 0;
+    await drive(driver, 80, { forward: 0, onTick: tick => void (tick >= 60 && truck.isOnGround && grounded++) });
+    const [restsIn, from] = [block(), truck.location];
+    await drive(driver, 20);
+    const moved = truck.location.z - from.z;
+    await drive(driver, 60, { forward: 0 });
+    const leavesIn = block();
+    if (restsIn !== `minecraft:${plant}` || leavesIn !== restsIn || grounded) {
+      throw new Error(`the truck does not float in ${plant}: in ${restsIn}, then ${leavesIn}, on the ground on ${grounded} of 20 ticks`);
+    }
+    if (moved < 4) problems.push(`${plant}: W moved the truck ${moved.toFixed(2)} blocks in 20 ticks`);
+    const land = findDryLanding(dimension, truck.location);
+    if (land) problems.push(`${plant}: a rider would be set down at ${(land.z - origin.z).toFixed(1)}, on water`);
+    rideable.ejectRider(driver);
+    await wait(15);
+    if (isAboard()) problems.push(`${plant}: the driver who left is back in the seat`);
+    else {
+      const t = truck.location;
+      fill(dimension, { x: t.x + 3, y: surface - 1, z: t.z - 1 }, { x: t.x + 4, y: surface - 1, z: t.z + 1 }, "stone");
+      await board(driver, truck, 0, { x: t.x + 3, y: surface, z: t.z });
+    }
+    await drive(driver, 120, { onTick: () => truck.location.z - origin.z > bank + 5 });
+    const reached = truck.location.z - origin.z;
+    if (reached < bank + 3) problems.push(`${plant}: W never took the truck ashore (z ${reached.toFixed(1)}, bank at ${bank})`);
+    checks.push(`${plant}: afloat at ${(from.y - surface).toFixed(2)}, W moved the truck ${moved.toFixed(2)} blocks in 20 ticks and on ashore; the driver who left stayed out`);
+    truck.remove();
+  }
+  if (problems.length) throw new Error(problems.join(" | "));
+  return checks;
 }
 
 async function liquid_drop_water(context) {
@@ -2562,5 +2649,5 @@ export const SCENARIOS = {
   flotation_water, flotation_lava, trample, spares_projectiles, heavy_collision, demolition, road_surface, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop, exits_after_landing,
   liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, shoreline_uneven_water, shoreline_uneven_lava, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
-  liquid_drop_water, liquid_drop_lava, kill_command,
+  liquid_drop_water, liquid_drop_lava, underwater_plants, kill_command,
 };

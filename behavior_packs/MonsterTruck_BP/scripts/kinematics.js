@@ -1,4 +1,4 @@
-import { hitHeight, isLiquidBlock, lookDown, unseenSupport } from "./block_shape.js";
+import { hitHeight, liquidIn, lookDown, unseenSupport } from "./block_shape.js";
 import { MAX_PITCH_DEGREES, PITCH_AXLE_SPAN, TRUCK_HEIGHT } from "./geometry.js";
 
 /**
@@ -54,8 +54,6 @@ export function calculateDynamicPitch({
 // How far below the block the truck is in the ground is still looked for: on steep stairs the engine lifts the
 // truck two blocks at a time, leaving the rear axle's ground well below the body.
 const GROUND_SEARCH_DEPTH = 6;
-// Plants that only grow under water; the block reads as the plant, not as water.
-const UNDERWATER_PLANTS = new Set(["minecraft:seagrass", "minecraft:kelp"]);
 
 /**
  * The height of a surface the raycast passes through but the truck does not sink below: a liquid, which floats
@@ -65,7 +63,7 @@ const UNDERWATER_PLANTS = new Set(["minecraft:seagrass", "minecraft:kelp"]);
  * @param {number} truckY
  */
 function unseenSurface(block, y, truckY) {
-  if (isLiquidBlock(block.typeId) || UNDERWATER_PLANTS.has(block.typeId)) return y + 1;
+  if (liquidIn(block)) return y + 1;
   const support = unseenSupport(block);
   if (support === undefined) return undefined;
   // Scaffolding beside or above the truck is not ground: it only holds up what stands on top.
