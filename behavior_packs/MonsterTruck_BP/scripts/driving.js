@@ -119,9 +119,10 @@ export function stepDriving(state, { forward = 0, strafe = 0, handbrake = false 
     if (handbrake && Math.abs(speed) > 0.1) yawRate *= config.handbrakeYawBoost;
     yaw = wrapDegrees(yaw + yawRate);
 
-    // The body rotated but momentum did not: the slide angle grows by the turn, then grip
-    // pulls the motion back in line with the wheels.
-    slip -= yawRate;
+    // With the rear wheels locked the body rotates but momentum does not: the slide angle grows by the turn.
+    // Once they roll again the tires carry the motion around with the body, so grip closes the slide angle
+    // however the truck is steered (#48).
+    if (handbrake) slip -= yawRate;
     if (handbrake && Math.abs(slip) > config.slideEndDegrees) sliding = true;
     const grip = handbrake ? config.handbrakeGrip : sliding ? config.gripRecovery : 1;
     slip *= 1 - grip;

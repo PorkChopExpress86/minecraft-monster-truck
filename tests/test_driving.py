@@ -99,6 +99,45 @@ assert.equal(held.speed, 0, "a parked truck with the handbrake held does not mov
 ''')
 
 
+def test_grip_returns_after_a_drift_while_still_steering():
+    run_node(PRELUDE + r'''
+const cruising = drive(createDrivingState(0), { forward: 1 }, 40).state;
+const failures = [];
+for (const strafe of [LEFT, RIGHT]) {
+  for (const hold of [1, 2, 5, 10, 12]) {
+    let state = drive(cruising, { forward: 1, strafe, handbrake: true }, hold).state;
+    for (let tick = 1; tick <= 60; tick++) {
+      state = stepDriving(state, { forward: 1, strafe }).state;
+      if (tick >= 12 && (state.slip !== 0 || state.sliding)) {
+        failures.push(`strafe ${strafe}, held ${hold}: slip ${state.slip.toFixed(1)}, sliding ${state.sliding} ${tick} ticks after release`);
+        break;
+      }
+    }
+  }
+}
+assert.deepEqual(failures, [], "grip is back within 12 ticks of release, and stays back, with W and A or D held");
+''')
+
+
+def test_grip_returns_gradually_after_a_long_drift():
+    run_node(PRELUDE + r'''
+const cruising = drive(createDrivingState(0), { forward: 1 }, 40).state;
+for (const strafe of [LEFT, RIGHT, 0]) {
+  let state = drive(cruising, { forward: 1, strafe: strafe || LEFT, handbrake: true }, 10).state;
+  const slides = [Math.abs(state.slip)];
+  while (slides.at(-1) > 0 && slides.length < 30) {
+    state = stepDriving(state, { forward: 1, strafe }).state;
+    slides.push(Math.abs(state.slip));
+  }
+  const shown = slides.map(s => s.toFixed(1)).join(", ");
+  assert.ok(slides[0] > 30, "a long drift slides far: " + shown);
+  assert.ok(slides[1] > slides[0] / 2, "no snap on the release tick: " + shown);
+  assert.ok(slides[4] > 0, "still closing after 4 ticks: " + shown);
+  assert.ok(slides.every((s, i) => i === 0 || s < slides[i - 1]), "the slide angle only falls: " + shown);
+}
+''')
+
+
 def test_blocked_truck_continues_from_measured_motion_and_has_no_air_control():
     run_node(PRELUDE + r'''
 const cruising = drive(createDrivingState(0), { forward: 1 }, 40).state;

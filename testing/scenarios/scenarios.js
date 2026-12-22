@@ -343,6 +343,36 @@ async function handbrake({ dimension, origin, driver, run }) {
   if (Math.abs(finalSlip) > 3) throw new Error(`Grip did not return after release: slip ${finalSlip.toFixed(1)} degrees`);
   checks.push(`grip regained within 0.6 s of release (slip ${finalSlip.toFixed(1)} degrees)`);
   checks.push(tracker.verify("handbrake drift"));
+  truck.remove();
+
+  // Release with W and steer still held: grip returns just the same (#48). The limit is measured: in a turn at
+  // full grip slipAngle reads 2.6 degrees, one tick of turning (run 4ac2a928); before the fix it read 11.6 (513f6d5f).
+  for (const [strafe, key] of [[1, "A"], [-1, "D"]]) {
+    park(driver, origin);
+    resetArena(dimension, origin);
+    truck = spawnTruck(dimension, run, at(origin, 0, -4));
+    await wait(10);
+    await board(driver, truck, 0);
+    await drive(driver, 30);
+    await drive(driver, 5, { forward: 1, strafe, handbrake: true });
+    const slips = [];
+    last = truck.location;
+    await drive(driver, 24, {
+      forward: 1,
+      strafe,
+      onTick: () => {
+        slips.push(Math.abs(slipAngle(truck, last)));
+        last = truck.location;
+        return false;
+      },
+    });
+    const shown = slips.map(s => s.toFixed(1)).join(", ");
+    const settled = Math.max(...slips.slice(12));
+    if (slips[0] < 5) throw new Error(`Drift with ${key} was not sliding at release: ${shown}`);
+    if (settled > 4) throw new Error(`Grip did not return with W and ${key} held: slip up to ${settled.toFixed(1)} degrees from 12 ticks after release (${shown})`);
+    checks.push(`grip regained within 0.6 s of release with W and ${key} held (slip up to ${settled.toFixed(1)} degrees after that)`);
+    truck.remove();
+  }
   return checks;
 }
 
