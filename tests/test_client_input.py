@@ -449,7 +449,7 @@ class World:
 
     def __init__(self, turn_per_key=None, lost=0, riding_after_sneak=0, mouse_turns_truck=0.0, jump_back_on=True,
                  s_speed=-7.4, player_y_after_sneak=-60.0, player_xz_after_sneak=(0.5, -9.5), riding_in_drop=1,
-                 fall_per_query=1.0, space_registers=True, summon_yaws=(), survives_kill=False):
+                 fall_per_query=1.0, space_registers=True, summon_yaws=(), survives_kill=False, ticks_per_tap=4):
         self.truck = {"x": 0.5, "y": -60.0, "z": 3.5, "yaw": 0.0}
         self.truck_alive = True
         self.survives_kill = survives_kill
@@ -474,6 +474,9 @@ class World:
         self.fall_per_query = fall_per_query
         self.falling = False
         self.commands = []
+        # Ticks since the truck landed (-1 in the air): a drop lands on the second look; each key tap takes ticks_per_tap.
+        self.grounded = 100
+        self.ticks_per_tap = ticks_per_tap
 
     def command(self, line, timeout=5.0):
         self.commands.append(line)
@@ -481,10 +484,16 @@ class World:
             _, _, x, y, z = line.split()
             self.truck.update(x=float(x), y=float(y), z=float(z), yaw=self.summon_yaws.pop(0) if self.summon_yaws else 0.0)
             self.truck_alive = True
+        if line.startswith("ride @s start_riding"):
+            self.riding = 1
         if line.startswith("kill @e[type=blake:monster_truck]") and not self.survives_kill:
             self.truck_alive = False
         if line.startswith("fill") and line.endswith(" air") and self.truck["y"] > -60:
             self.falling = True
+            self.grounded = -2
+        if line == "scoreboard players list grounded":
+            self.grounded += self.grounded < 0
+            return {"statusCode": 0, "statusMessage": f"- mt_probe: {self.grounded} (mt_probe)"}
         if line.startswith("querytarget @e"):
             if not self.truck_alive:
                 return {"statusCode": -2147352576, "statusMessage": "No targets matched selector"}
@@ -515,6 +524,16 @@ class WorldInput(FakeInput):
     def __init__(self, world):
         super().__init__()
         self.world = world
+
+    def tap(self, key, hold=0.05):
+        super().tap(key, hold)
+        world = self.world
+        if key == client_checks.SNEAK_KEY:
+            world.falling = False
+            world.grounded += world.ticks_per_tap
+            if world.riding:
+                after = world.riding_after_sneak
+                world.riding = after.pop(0) if isinstance(after, list) else after
 
     def hold(self, keys, seconds, on_tick=None):
         """The world moves in 0.1 s steps; on_tick sees it before each step and may end the hold."""
@@ -719,6 +738,19 @@ def test_sneak_over_lava_with_no_land_in_reach_keeps_the_rider_seated():
 def test_sneak_over_lava_is_controlled_by_a_sneak_that_lands_once_dry_land_is_in_reach():
     with pytest.raises(client_checks.CheckFailed, match="never have reached the game"):
         run_check("sneak_stays_seated_over_lava", World(riding_after_sneak=[1, 1]))
+
+
+def test_sneak_after_a_splash_must_get_the_player_out_onto_land_in_reach():
+    # Land in reach is 3 blocks to the side of the truck, which floats at (-16.5, -2.5).
+    world = World(player_xz_after_sneak=(-12.5, -2.5))
+    assert run_check("sneak_after_splash", world)
+    fills = [line for line in world.commands if line.startswith("fill")]
+    assert any(line.endswith(" water") for line in fills) and not fills[-1].endswith(" water"), "the pool is filled in again"
+    for after, where in [([1, 1], "with no land in reach"), ([0, 1], "with land 3 blocks away")]:
+        with pytest.raises(client_checks.CheckFailed, match=f"{where}, Sneak left the player in seat 1"):
+            run_check("sneak_after_splash", World(riding_after_sneak=after, player_xz_after_sneak=(-12.5, -2.5)))
+    with pytest.raises(client_checks.CheckFailed, match="blocks from the land in reach"):
+        run_check("sneak_after_splash", World(player_xz_after_sneak=(-16.5, -2.5), player_y_after_sneak=-61.0))
 
 
 def test_palette_screenshots_paint_each_color_and_capture_it(tmp_path, monkeypatch):

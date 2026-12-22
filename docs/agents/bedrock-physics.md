@@ -94,6 +94,19 @@ Driven down steps, the truck does not touch each one. The most height it lost be
 
 So at speed down a 1:1 flight the truck flies off the top, lands 3 or more blocks lower, and Crush Stomps by the 3-block rule. Measured from the third tick, as before #49, those flights lost 0.34 blocks: 4.0 and more stomped then too, 3.0 did not.
 
+## A floating truck is never on the ground
+
+`isOnGround` read false on every tick a truck spent in water or lava, after it drove in off a shore level with the surface, 1 or 2 blocks above it, or dropped 8 blocks (runs 5a6ca333 and fcd02222; pool 11 blocks deep). `landing.js` therefore ends a drop when the truck floats, not only when it lands.
+
+| Entry | Fastest fall in water / lava (blocks/tick) | Deepest below the surface |
+|---|---|---|
+| Level shore | 0.12 / 0.12 | 0.59 / 0.56 |
+| 1-block bank | 0.44 / 0.44 | 0.91 / 0.78 |
+| 2-block bank | 0.63 / 0.63 | 1.39 / 1.21 |
+| 8-block drop | 1.20 / 1.20 | 2.79 / 2.28 |
+
+A truck passes the 0.25 blocks/tick that marks a fall from a 1-block bank up. After an 8-block drop it still floats about 1.5 blocks deep 4 seconds later and rises slowly.
+
 ## Liquid motion per tick is noisy
 
 A driven truck's distance per tick in a liquid wobbles even while its commanded speed falls every tick. While coasting in lava, one tick covered 0.14 blocks more than the one before (0.418 then 0.555), with the truck inside the lava block on every tick. Judge acceleration or decay in a liquid on multi-tick means (`liquid_start_*` use 5-tick means).

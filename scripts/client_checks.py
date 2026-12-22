@@ -479,6 +479,59 @@ def sneak_during_drop(ctx):
             f"sample to the landing ({heights} blocks up; {lost} ticks out by the probe); then Sneak got them out")
 
 
+def sneak_after_splash(ctx):
+    """#50: the engine never reports a floating truck as on the ground, so a drop into liquid must end when the truck
+    floats, or Sneak would be undone for as long as it does."""
+    bx, by, bz = ctx.base
+    # Wider than the add-on's reach for dry land (DRY_LAND_REACH, 4 blocks) on every side of the truck.
+    pool = f"{bx - 24} {by - 4} {bz - 10} {bx - 10} {by - 1} {bz + 4}"
+    height = 4
+    platform = f"{bx - 19} {by + height - 1} {bz - 5} {bx - 14} {by + height - 1} {bz}"
+
+    def splash():
+        ctx.run(f"fill {platform} stone")
+        ctx.fresh_truck(at=(-16.5, -2.5), up=height)
+        ctx.run(f"fill {platform} air")
+        for _ in range(40):
+            if ctx.truck()[0]["y"] <= by:
+                break
+            ctx.sleep(0.1)
+        else:
+            raise CheckFailed("the truck never fell into the pool after its platform was removed")
+        ctx.sleep(2.0)  # the truck settles afloat
+        if ctx.probe("riding") != 1:
+            raise CheckFailed("the splash put the player out of the Driver Seat")
+
+    def sneak_out(where):
+        ctx.hold([SNEAK_KEY], 0.6)
+        ctx.sleep(1.0)
+        riding = ctx.probe("riding")
+        if riding != 0:
+            raise CheckFailed(f"after a {height}-block drop into water, {where}, Sneak left the player in seat {riding}")
+
+    ctx.run(f"fill {pool} water", must_succeed=False)
+    try:
+        splash()
+        sneak_out("with no land in reach")
+        splash()
+        truck, _ = ctx.truck()
+        fx, fz = math.floor(truck["x"]) + 3, math.floor(truck["z"])
+        ctx.run(f"fill {fx} {by - 1} {fz - 1} {fx + 1} {by - 1} {fz + 1} stone")
+        sneak_out("with land 3 blocks away")
+        player = query_targets(ctx.run("querytarget @s"))[0]["position"]
+        feet, off = player["y"] - PLAYER_EYE_HEIGHT, math.hypot(player["x"] - fx - 1, player["z"] - fz - 0.5)
+        if feet < by - 0.1 or off > 2:
+            raise CheckFailed(f"Sneak after the splash set the player down {off:.1f} blocks from the land in reach, "
+                              f"{feet - by:+.2f} blocks from its top")
+    finally:
+        ctx.run("ride @s stop_riding", must_succeed=False)
+        ctx.run(f"tp @s {bx + 0.5} {by} {bz + 0.5}", must_succeed=False)
+        ctx.run(f"fill {platform} air", must_succeed=False)
+        ctx.run(f"fill {pool} grass_block", must_succeed=False)
+    return (f"after a {height}-block drop into water one Sneak got the player out, swimming with no land in reach and "
+            "onto the land with some in reach")
+
+
 def _view(ctx, preset, name):
     """A screenshot through a camera preset. The HUD stays: hidden, it is saved with the player and the next run
     cannot open chat (run 7a9d8872); the hotbar covers about 7% of the lower band."""
@@ -542,7 +595,8 @@ def palette_screenshots(ctx):
 
 CHECKS = {check.__name__: check for check in
           (w_drives, a_turns_left, d_turns_right, s_brakes_and_reverses, space_keeps_rider, sneak_dismounts,
-           space_sneak_exits, sneak_exits_afloat, sneak_stays_seated_over_lava, sneak_during_drop, third_person_view,
+           space_sneak_exits, sneak_exits_afloat, sneak_stays_seated_over_lava, sneak_during_drop,
+           sneak_after_splash, third_person_view,
            cab_sightline, palette_screenshots)}
 
 

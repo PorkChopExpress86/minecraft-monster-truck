@@ -372,7 +372,13 @@ export function stepLanding(truck, dimension, landing, frame) {
   // Pneumatic Shock Absorption & Landing Detection
   if (landing.isFalling) {
     const grounded = Boolean(truck.isOnGround);
-    if (grounded && dy <= 0) {
+    if (inLiquid && !grounded && !falling) {
+      // Afloat: the engine never reports a floating truck as on the ground (runs bbc0612d and 000d9323), so the
+      // drop ends here. It is no landing: nothing is vented or crushed, and a rider who leaves is let go.
+      landing.isFalling = false;
+      delete landing.riderRetentionUntil;
+      clearProtectedRiders(protectedRiders, landing);
+    } else if (grounded && dy <= 0) {
       const crushes = isCrushStompLanding((landing.fallStartY ?? loc.y) - loc.y);
       landing.isFalling = false;
       landing.restY = loc.y;
