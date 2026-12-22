@@ -1,7 +1,7 @@
 // Amphibious flotation and shoreline step-up physics for Monster Truck. Propulsion on
 // liquids is the same script-driven driving as on land (driving.js, ADR-0017).
 
-import { isDryFloor, isInTheWay } from "./block_shape.js";
+import { isDryFloor, isBelowWheels, isInTheWay } from "./block_shape.js";
 import { TRUCK_WIDTH } from "./geometry.js";
 
 // Share of velocity a floating truck keeps after the engine's liquid drag, measured by
@@ -106,6 +106,7 @@ export function findBankTop(dimension, truckLoc, heading, surfaceY) {
         const [x, z] = along === "x" ? [a, c] : [c, a];
         const column = [0, 1, 2, 3].map((h) => isInTheWay(dimension, x, surfaceY + h, z, SHORELINE_LIFT.clearance));
         const { isShoreline, stepHeight } = classifyShorelineColumn(column);
+        if (stepHeight === 1 && isBelowWheels(dimension, x, surfaceY, z, truckLoc.y)) continue;
         isWall ||= stepHeight > 0 && !isShoreline;
         step = Math.max(step, stepHeight);
       }

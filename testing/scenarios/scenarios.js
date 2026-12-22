@@ -1054,7 +1054,8 @@ async function dropIntoLiquid({ dimension, origin, driver, run }, liquid, { labe
 }
 
 // Water that does not read as water (#50): seagrass, kelp and bubble columns have their own block types, and coral holds
-// water. A truck afloat in each drives, lets its driver out and climbs ashore, as in plain water.
+// water. A truck that drops into each drives, lets its driver out and climbs ashore, as in plain water. Last, a floor of
+// waterlogged slabs, on which a truck bobs just above the slabs (run f934aa65).
 async function underwater_plants({ dimension, origin, driver, run }) {
   const checks = [];
   const problems = [];
@@ -1075,14 +1076,17 @@ async function underwater_plants({ dimension, origin, driver, run }) {
     if (plant === "tube_coral_fan") {
       for (let x = -10; x <= 10; x++) for (let z = 8; z < bank; z++) dimension.getBlock(at(origin, x, z, surface - 1)).setWaterlogged(true);
     }
-    const truck = spawnTruck(dimension, run, at(origin, 0, 2, surface));
+    fill(dimension, at(origin, -5, -2, surface), at(origin, 5, 7, surface), "stone");
+    const truck = spawnTruck(dimension, run, at(origin, 0, 2, surface + 1));
     await wait(10);
     await board(driver, truck, 0);
     const rideable = truck.getComponent("minecraft:rideable");
     const isAboard = () => riders(truck).some(rider => rider?.id === driver.id);
     const block = () => dimension.getBlock(truck.location)?.typeId;
-    await drive(driver, 60, { forward: 0.6, onTick: () => truck.location.z - origin.z > 13 });
+    let fastest = 0;
     let grounded = 0;
+    await drive(driver, 60, { forward: 0.6, onTick: () => ((fastest = Math.min(fastest, truck.getVelocity().y)), truck.location.z - origin.z > 15) });
+    if (fastest > -0.25) throw new Error(`${plant}: the truck never fell fast enough for a drop: ${fastest.toFixed(2)}`);
     await drive(driver, 80, { forward: 0, onTick: tick => void (tick >= 60 && truck.isOnGround && grounded++) });
     const [restsIn, from] = [block(), truck.location];
     await drive(driver, 20);
@@ -1109,6 +1113,45 @@ async function underwater_plants({ dimension, origin, driver, run }) {
     checks.push(`${plant}: afloat at ${(from.y - surface).toFixed(2)}, W moved the truck ${moved.toFixed(2)} blocks in 20 ticks and on ashore; the driver who left stayed out`);
     truck.remove();
   }
+
+  // Air put in place of a waterlogged block leaves its water behind; a second reset takes that away.
+  const drain = async () => {
+    park(driver, origin);
+    resetArena(dimension, origin);
+    await wait(5);
+    resetArena(dimension, origin);
+    await wait(5);
+  };
+  await drain();
+  // All wet, then dry with every fourth row wet, then all wet again, where the truck comes to rest.
+  fill(dimension, at(origin, -4, 8), at(origin, 4, 76), "smooth_stone_slab");
+  for (let z = 8; z <= 76; z++) {
+    if (z >= 20 && z < 32 && z % 4) continue;
+    for (let x = -4; x <= 4; x++) dimension.getBlock(at(origin, x, z)).setWaterlogged(true);
+  }
+  const truck = spawnTruck(dimension, run, at(origin, 0, 12, GROUND_Y + 1));
+  await wait(20);
+  await board(driver, truck, 0);
+  await wait(10);
+  const from = truck.location.z;
+  let highest = -Infinity;
+  await drive(driver, 40, { onTick: () => void (highest = Math.max(highest, truck.location.y - GROUND_Y)) });
+  const moved = truck.location.z - from;
+  if (moved < 20) problems.push(`waterlogged slabs: W moved the truck ${moved.toFixed(2)} blocks in 40 ticks`);
+  if (highest > 0.8) problems.push(`waterlogged slabs: the truck hopped to ${highest.toFixed(2)} above the floor of the slabs`);
+  await drive(driver, 60, { forward: 0 });
+  if (!dimension.getBlock(truck.location)?.isWaterlogged) throw new Error("the truck did not come to rest over a waterlogged slab");
+  truck.getComponent("minecraft:rideable").ejectRider(driver);
+  await wait(10);
+  const beside = driver.location.x - truck.location.x; // facing +Z, the driver's door is on the +X side
+  const stoodAt = driver.location.y - GROUND_Y;
+  if (riders(truck).length || beside < TRUCK_WIDTH / 2 + 0.3 || Math.abs(stoodAt - 0.5) > 0.1) {
+    problems.push(`waterlogged slabs: the driver who left is ${riders(truck).length ? "in the seat" : `${beside.toFixed(2)} blocks to the door side of the truck's middle, at ${stoodAt.toFixed(2)}`}`);
+  }
+  checks.push(`waterlogged slabs: W moved the truck ${moved.toFixed(2)} blocks in 40 ticks, over dry ones too, at most ${highest.toFixed(2)} above their floor; the driver got out at the door, ${beside.toFixed(2)} blocks from its middle`);
+  truck.remove();
+  await drain();
+  if (!dimension.getBlock(at(origin, 0, 20))?.isAir) throw new Error("the arena is still under water for the next scenario");
   if (problems.length) throw new Error(problems.join(" | "));
   return checks;
 }

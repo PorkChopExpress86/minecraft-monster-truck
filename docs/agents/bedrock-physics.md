@@ -69,13 +69,15 @@ So a single lift out of lava either stalls (peaks +0.66 to +0.78) or launches (+
 | Carpet, moss carpet | passes through | 0.0625 |
 | Snow layer, state `height` 0 to 7 | passes through | `height` / 8 |
 | Scaffolding | passes through | 1.0 |
-| Water, lava, seagrass, kelp, bubble column | passes through, with `includeLiquidBlocks: true` too | floats |
+| Water, lava, seagrass | passes through, with `includeLiquidBlocks: true` too | floats |
 | Bottom slab, bed, closed bottom trapdoor, repeater | 0.5, 0.5625, 0.1825, 0.125 | the same |
 | Closed door, open trapdoor, ladder | hit only along the edge the block fills, missed at its middle (run b3f3cf4a) | not tried |
 | Farmland and grass path, soul sand | 0.9375, 0.875 | 0.9375 (soul sand not tried) |
 | Composter, cauldron | 0.125, 0.3125 (the hollow) | 1.0 |
 
-- Seagrass, kelp and bubble columns read as their own `typeId`, and coral, slabs and stairs can hold water (`isWaterlogged`). `isLiquid` is false for seagrass and kelp. A truck floats in seagrass, kelp, a bubble column and waterlogged coral as in water, and `isOnGround` stays false (runs a2471823 and 4c31e599), so ask `liquidIn` in `block_shape.js`, not the `typeId`.
+- Seagrass, kelp and bubble columns read as their own `typeId`, and coral, slabs and stairs can hold water (`isWaterlogged`). `isLiquid` is false for seagrass and kelp. A truck floats in seagrass, kelp, a bubble column and waterlogged coral as in water, and `isOnGround` stays false (runs a2471823 and 60c2917a), so ask `liquidIn` in `block_shape.js`, not the `typeId`.
+- On a floor of waterlogged bottom slabs a truck bobs 0.50 to 0.63 above the slabs' floor and reads as on the ground on 2 of 20 ticks; driven as on land it moved 0.8 blocks in 30 ticks, driven as afloat 16.1 (runs f934aa65 and 3792eb28). A truck afloat at a shore of dry slabs level with the surface passes onto them without a lift, in water and lava, in as many ticks as with one, to within 2 (runs 299ec5f6 and 67d12b00). On waterlogged stairs and fences it stands on top, on the ground, as on dry ones (run f934aa65).
+- Filling a waterlogged block with air leaves its water behind. Filling again removes that (run 60c2917a; without it the truck floated 1.64 up, run f552872a).
 - A full block's top reads `faceLocation.y` 0, not 1 (`hitHeight` in `block_shape.js`).
 - A ray that starts inside a block hits that block, with `face` Down and the underside's height. A face exactly at `maxDistance` is missed: from 0.99 up in a full block, a reach of 0.99 finds nothing and 1 finds the underside (runs 6eb2ad56 and 312c23b8).
 - With passable blocks included, a pressure plate reads 0.0625 and a snow layer 1/8 more than the truck rests at.

@@ -30,6 +30,7 @@ export function createFakeDimension({ id = "minecraft:overworld" } = {}) {
     particles: [],
     sounds: [],
     commands: [],
+    waterlogged: new Set(), // block types that hold water wherever they stand
     setBlock(x, y, z, typeId, blockStates = {}) {
       blocks.set(key(x, y, z), typeId);
       states.set(key(x, y, z), blockStates);
@@ -49,6 +50,7 @@ export function createFakeDimension({ id = "minecraft:overworld" } = {}) {
       return {
         typeId,
         isAir: typeId === "minecraft:air",
+        isWaterlogged: dimension.waterlogged.has(typeId),
         location: { x: Math.floor(location.x), y: Math.floor(location.y), z: Math.floor(location.z) },
         permutation: { getState: (name) => states.get(k)?.[name] },
         setType(type) {
