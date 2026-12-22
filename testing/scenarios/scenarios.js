@@ -915,48 +915,99 @@ async function liquid_start_lava(context) {
 // Shoreline Step-Up out of water and lava onto banks flush with, 1 and 2 blocks above the
 // surface (bank height counts above the liquid surface), without a jump: up on the bank within
 // 20 ticks (1 s) of reaching it, never more than 0.5 above its top (climbed, not launched).
-async function shoreline_step({ dimension, origin, driver, run }) {
+async function shoreline_step(context) {
   const checks = [];
   for (const liquid of ["water", "lava"]) {
     for (const height of [0, 1, 2]) {
-      park(driver, origin);
-      resetArena(dimension, origin);
-      await wait(5);
-      buildShore(dimension, origin, liquid, height);
-      const truck = spawnTruck(dimension, run, at(origin, 0, 2));
-      await wait(10);
-      await board(driver, truck, 0);
-      let topY = -Infinity;
-      let contact;
-      let up;
-      const trace = [];
-      await drive(driver, 160, {
-        onTick: tick => {
-          const z = truck.location.z - origin.z;
-          const y = truck.location.y - GROUND_Y;
-          if (z > 35) trace.push([tick, +z.toFixed(2), +y.toFixed(2)]);
-          // Reaching the bank: the truck's 2.25-wide box at the face (z 40.5), or already lifting.
-          if (contact === undefined && z > 33 && (z >= 39.3 || y > 0.05)) contact = tick;
-          if (up === undefined && z > 40.6 && y >= height - 0.1) up = tick;
-          if (contact !== undefined) topY = Math.max(topY, y);
-          return z > 55;
-        },
-      });
-      const label = `${liquid}, bank ${height} above the surface`;
-      const fail = message => new Error(`${label}: ${message} [tick, z, y] ${JSON.stringify(trace.slice(0, 40))}`);
-      if (contact === undefined || up === undefined) throw fail(`never got up on the bank (contact ${contact}, up ${up})`);
-      const ticks = up - contact;
-      const peak = topY - height;
-      if (ticks > 20) throw fail(`took ${ticks} ticks from reaching the bank to being on it`);
-      if (peak > 0.5) throw fail(`launched to +${peak.toFixed(2)} over the bank top`);
-      if (truck.location.z - origin.z < 55) throw fail("did not drive on along the bank");
-      if (riders(truck)[0]?.id !== driver.id) throw new Error(`${label}: driver lost the seat`);
-      if (health(driver) !== PLAYER_MAX_HEALTH) throw new Error(`${label}: rider hurt, health ${health(driver)}`);
-      checks.push(`${label}: on the bank ${ticks} ticks after reaching it, peak +${peak.toFixed(2)} over its top; rider unhurt`);
-      truck.remove();
+      checks.push(await climbShore(context, liquid, `${liquid}, bank ${height} above the surface`, height,
+        () => buildShore(context.dimension, context.origin, liquid, height)));
     }
   }
   return checks;
+}
+
+// Drive out of the liquid at the bank that build() makes, whose highest part in the truck's way is `height` above
+// the surface, and check the climb. Returns the passed check.
+async function climbShore({ dimension, origin, driver, run }, liquid, label, height, build) {
+  park(driver, origin);
+  resetArena(dimension, origin);
+  await wait(5);
+  build();
+  const truck = spawnTruck(dimension, run, at(origin, 0, 2));
+  await wait(10);
+  await board(driver, truck, 0);
+  let topY = -Infinity;
+  let contact;
+  let up;
+  const trace = [];
+  await drive(driver, 160, {
+    onTick: tick => {
+      const z = truck.location.z - origin.z;
+      const y = truck.location.y - GROUND_Y;
+      if (z > 35) trace.push([tick, +z.toFixed(2), +y.toFixed(2)]);
+      // Reaching the bank: the truck's 2.25-wide box at the face (z 40.5), or already lifting.
+      if (contact === undefined && z > 33 && (z >= 39.3 || y > 0.05)) contact = tick;
+      if (up === undefined && z > 40.6 && y >= height - 0.1) up = tick;
+      if (contact !== undefined) topY = Math.max(topY, y);
+      return z > 55;
+    },
+  });
+  const fail = message => new Error(`${label}: ${message} [tick, z, y] ${JSON.stringify(trace.slice(0, 40))}`);
+  if (contact === undefined || up === undefined) throw fail(`never got up on the bank (contact ${contact}, up ${up})`);
+  const ticks = up - contact;
+  const peak = topY - height;
+  if (ticks > 20) throw fail(`took ${ticks} ticks from reaching the bank to being on it`);
+  if (peak > 0.5) throw fail(`launched to +${peak.toFixed(2)} over the bank top`);
+  if (truck.location.z - origin.z < 55) throw fail("did not drive on along the bank");
+  if (riders(truck)[0]?.id !== driver.id) throw new Error(`${label}: driver lost the seat`);
+  if (health(driver) !== PLAYER_MAX_HEALTH) throw new Error(`${label}: rider hurt, health ${health(driver)}`);
+  truck.remove();
+  return `${label}: on the bank ${ticks} ticks after reaching it, peak +${peak.toFixed(2)} over its top; rider unhurt`;
+}
+
+// Banks whose height varies across the truck's width (#51): it climbs to the highest part in its way, up to 2 above
+// the surface. The truck is 2.25 wide and drives down the middle, so a third of it meets the side part.
+async function shoreline_uneven(context, liquid) {
+  const { dimension, origin } = context;
+  const checks = [];
+  const failures = [];
+  const bank = (middle, side, sign) => () => {
+    buildShore(dimension, origin, liquid, middle);
+    const [near, far] = sign > 0 ? [1, 5] : [-5, -1];
+    fill(dimension, at(origin, near, 41), at(origin, far, 79, GROUND_Y + 3), "air");
+    if (side > 0) fill(dimension, at(origin, near, 41), at(origin, far, 79, GROUND_Y + side - 1), "stone");
+  };
+  for (const [sign, hand] of [[1, "left"], [-1, "right"]]) {
+    for (const [middle, side] of [[1, 2], [0, 1], [0, 2], [2, 1]]) {
+      const label = `${liquid}, bank ${middle} above the surface with ${side} on the ${hand}`;
+      try {
+        checks.push(await climbShore(context, liquid, label, Math.max(middle, side), bank(middle, side, sign)));
+      } catch (error) {
+        failures.push(String(error));
+      }
+    }
+  }
+  // Grass on a bank does not make it higher (at 2 above the surface, one more block would be a wall).
+  const label = `${liquid}, bank 2 above the surface with short grass on it`;
+  try {
+    checks.push(await climbShore(context, liquid, label, 2, () => {
+      buildShore(dimension, origin, liquid, 2);
+      fill(dimension, at(origin, -5, 41, GROUND_Y + 1), at(origin, 5, 79, GROUND_Y + 1), "grass_block");
+      fill(dimension, at(origin, -5, 41, GROUND_Y + 2), at(origin, 5, 79, GROUND_Y + 2), "short_grass");
+    }));
+  } catch (error) {
+    failures.push(String(error));
+  }
+  if (failures.length) throw new Error(`${failures.length} banks not climbed: ${failures.map(f => f.slice(0, 260)).join(" || ")} || passed: ${checks.join(" | ")}`);
+  return checks;
+}
+
+async function shoreline_uneven_water(context) {
+  return shoreline_uneven(context, "water");
+}
+
+async function shoreline_uneven_lava(context) {
+  return shoreline_uneven(context, "lava");
 }
 
 // A continuous wall 3 blocks above the liquid surface is not a shoreline: driving into it from
@@ -964,11 +1015,13 @@ async function shoreline_step({ dimension, origin, driver, run }) {
 async function shoreline_wall({ dimension, origin, driver, run }) {
   const checks = [];
   const height = 3;
-  for (const liquid of ["water", "lava"]) {
+  // The whole bank 3 above the surface, or only a side part of a bank 1 above it, which still blocks the truck.
+  for (const [liquid, side] of [["water"], ["lava"], ["water", 1], ["water", -1], ["lava", 1]]) {
     park(driver, origin);
     resetArena(dimension, origin);
     await wait(5);
     buildShore(dimension, origin, liquid, height);
+    if (side) fill(dimension, at(origin, side > 0 ? -5 : 0, 41, GROUND_Y + 1), at(origin, side > 0 ? 0 : 5, 79, GROUND_Y + 2), "air");
     const truck = spawnTruck(dimension, run, at(origin, 0, 2));
     await wait(10);
     await board(driver, truck, 0);
@@ -984,7 +1037,7 @@ async function shoreline_wall({ dimension, origin, driver, run }) {
     const z = truck.location.z - origin.z;
     const rise = topY - GROUND_Y;
     const floating = dimension.getBlock(truck.location)?.typeId === `minecraft:${liquid}`;
-    const label = `${liquid}, ${height}-block wall`;
+    const label = side ? `${liquid}, bank 1 above the surface with ${height} on the ${side > 0 ? "left" : "right"}` : `${liquid}, ${height}-block wall`;
     if (pushed < 20) throw new Error(`${label}: truck never drove up against the wall (z=${z.toFixed(1)})`);
     if (z > 41 || rise > 1 || !floating) {
       throw new Error(`${label}: truck climbed or left the liquid: z=${z.toFixed(1)} top +${rise.toFixed(2)} floating=${floating}`);
@@ -2064,6 +2117,6 @@ export const SCENARIOS = {
   smoke, seats, auto_step, steering, handbrake, crush_stomp, downhill_no_stomp, shock_absorption,
   flotation_water, flotation_lava, trample, heavy_collision, demolition, road_surface, foliage_shearing,
   dye_repaint, retrieval, retrieval_full_health, incline_pitch, level_on_flat, spawn_sources, two_seat_drop,
-  liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
+  liquid_start_water, liquid_start_lava, shoreline_wall, shoreline_step, shoreline_uneven_water, shoreline_uneven_lava, seat_swap, door_dismount, reseat_keeps_seats, lava_stay_keeps_seats,
   kill_command,
 };

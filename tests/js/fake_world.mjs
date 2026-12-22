@@ -65,7 +65,10 @@ export function createFakeDimension({ id = "minecraft:overworld" } = {}) {
         const shape = TOPS[block.typeId];
         const top = typeof shape === "function" ? shape(from) : shape ?? 1;
         if (top === undefined) continue;
-        if (from.y - y < top) return { block, face: "Down", faceLocation: { x: 0.5, y: 0, z: 0.5 } };
+        const inside = from.y - y < top;
+        // A face exactly at the end of the ray's reach is missed (runs 6eb2ad56 and 2d0eced3).
+        if (from.y - (inside ? y : y + top) > maxDistance - 1e-6) return undefined;
+        if (inside) return { block, face: "Down", faceLocation: { x: 0.5, y: 0, z: 0.5 } };
         return { block, face: "Up", faceLocation: { x: 0.5, y: top % 1, z: 0.5 } };
       }
       return undefined;

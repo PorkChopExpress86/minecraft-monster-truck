@@ -9,12 +9,13 @@ import {
   sampleGroundHeight
 } from "./kinematics.js";
 import {
-  classifyShorelineColumn,
-  isLiquidBlock,
+  findBankTop,
   LIQUID_DRAG_RETENTION,
+  SHORE_CROSSING,
   SHORELINE_LIFT,
   shorelineLiftVelocity
 } from "./amphibious.js";
+import { isLiquidBlock } from "./block_shape.js";
 import { createDrivingState, groundRetention, headingVector, stepDriving } from "./driving.js";
 import { AXLE_OFFSET } from "./geometry.js";
 import { MOLTEN_TIRE_TICKS, refusedGears, releaseHolds, stepContact } from "./contact.js";
@@ -101,7 +102,7 @@ import { createLandingState, releaseLanding, stepLanding } from "./landing.js";
  *   prevZ?: number,
  *   riders?: string[],
  *   driving?: ReturnType<typeof createDrivingState>,
- *   shoreLift?: { topY: number, startTick: number },
+ *   shoreLift?: { topY: number, startTick: number, from: { x: number, z: number } },
  *   shoreLiftGaveUp?: boolean,
  *   lastShorelineStep?: number,
  *   moltenUntil?: number,
@@ -314,7 +315,6 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
 
   // Shoreline Step-Up: driving forward against a bank flush with the liquid surface or up to
   // 2 blocks above it lifts the truck out. Propulsion on liquids is the driving above.
-  const isNonAirNonLiquid = (b) => b && !b.isAir && !isLiquidBlock(b.typeId);
   const forwardHeld = (driverControls.forward ?? 0) > 0.05;
   // A lift that gave up stays off until W is pressed again or the truck leaves that bank.
   if (!forwardHeld) delete state.shoreLiftGaveUp;
@@ -325,26 +325,12 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
     try {
       for (let i = 0; i < 3 && isLiquidBlock(dimension.getBlock({ x: loc.x, y: baseY + 1, z: loc.z })?.typeId); i++) baseY++;
     } catch {}
-    const intentDir = headingVector(drive.state.yaw);
-    const intentPerp = { x: -intentDir.z, z: intentDir.x };
-    let bankFound = null;
-
     try {
-      for (const lat of [0, -0.8, 0.8]) {
-        const checkX = Math.floor(loc.x + intentDir.x * 1.5 + intentPerp.x * lat);
-        const checkZ = Math.floor(loc.z + intentDir.z * 1.5 + intentPerp.z * lat);
-        const column = [0, 1, 2, 3].map((h) => isNonAirNonLiquid(dimension.getBlock({ x: checkX, y: baseY + h, z: checkZ })));
-        const res = classifyShorelineColumn(column);
-        if (res.isShoreline) {
-          bankFound = res;
-          break;
-        }
-      }
-
-      if (!bankFound) {
+      const topY = findBankTop(dimension, loc, headingVector(drive.state.yaw), baseY);
+      if (topY === undefined) {
         delete state.shoreLiftGaveUp;
       } else if (!state.shoreLiftGaveUp) {
-        state.shoreLift = { topY: baseY + bankFound.stepHeight, startTick: tickNumber };
+        state.shoreLift = { topY, startTick: tickNumber, from: { x: loc.x, z: loc.z } };
       }
     } catch {}
   }
@@ -353,8 +339,11 @@ export function tickTruck(truck, dimension, state, input, tickNumber) {
     const lift = state.shoreLift;
     let overBank = false;
     if (loc.y >= lift.topY) {
+      // Where the bank is lower under the truck's middle than at its highest part, the distance shows it is over.
+      overBank = Math.hypot(loc.x - lift.from.x, loc.z - lift.from.z) >= SHORE_CROSSING;
       try {
-        overBank = Boolean(isNonAirNonLiquid(dimension.getBlock({ x: loc.x, y: lift.topY - 0.5, z: loc.z })));
+        const under = dimension.getBlock({ x: loc.x, y: lift.topY - 0.5, z: loc.z });
+        overBank ||= Boolean(under && !under.isAir && !isLiquidBlock(under.typeId));
       } catch {}
     }
     const gaveUp = tickNumber - lift.startTick >= SHORELINE_LIFT.maxTicks;
